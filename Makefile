@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch clean
+.PHONY: help install dev run test cov lint fmt type check arch bench clean
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -14,6 +14,7 @@ help:
 	@echo "make type     mypy 严格模式"
 	@echo "make arch     分层依赖检查（import-linter）"
 	@echo "make check    lint + type + arch + test 全量门禁"
+	@echo "make bench    k6 压测（需安装 k6）"
 
 install:
 	uv pip install -e ".[dev]"
@@ -44,6 +45,9 @@ arch:
 	.venv/bin/lint-imports
 
 check: lint type arch test
+
+bench:
+	BASE_URL=$(BASE_URL) RPS=$(RPS) TOKEN=$(TOKEN) k6 run tests/perf/load.js
 
 clean:
 	rm -rf .pytest_cache .mypy_cache .ruff_cache htmlcov .coverage coverage.xml

@@ -1,0 +1,84 @@
+"""限流：固定 1s 窗口计数（原子 incr），缓存不可用时回落进程内。
+
+为什么不是严格令牌桶：跨实例的精确令牌桶需要 Redis Lua 脚本；
+P4 先用"每秒窗口计数"覆盖突发保护，语义在文档中写明（边界可能双倍放行）。
+key 优先级：租户 > 用户 > IP —— 先限大客户整体，再限个人，最后限来源。
+"""
+
+from __future__ import annotations
+
+import time
+
+from swiftapi.config.settings import Settings
+from swiftapi.core.cache.base import CacheBackend
+from swiftapi.core.errors.codes import ErrorCode
+from swiftapi.core.errors.handlers import problem_response
+from swiftapi.core.http.request import Request
+from swiftapi.core.http.types import ASGIApp, Receive, Scope, Send
+from swiftapi.core.security.principal import Principal
+
+
+class RateLimitMiddleware:
+    def __init__(self, app: ASGIApp, *, settings: Settings, cache: CacheBackend) -> None:
+        self.app = app
+        self.settings = settings
+        self.cache = cache
+        self._local: dict[str, tuple[int, int]] = {}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.settings.security.rate_limit.enabled:
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive)
+        identity, limit = self._identity_and_limit(request)
+        if limit <= 0:
+            await self.app(scope, receive, send)
+            return
+
+        window = int(time.time())
+        key = f"rl:{identity}:{window}"
+        count = await self._increment(key, window)
+        if count > limit:
+            response = problem_response(
+                ErrorCode.RATE_LIMITED,
+                detail=f"超出配额 {limit}/s（{identity}）",
+                instance=request.path,
+                headers={"Retry-After": "1"},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+    def _identity_and_limit(self, request: Request) -> tuple[str, int]:
+        limits = self.settings.security.rate_limit
+        tenant_slug = request.state.get("tenant_claim") or request.headers.get(
+            self.settings.tenant.header_name
+        )
+        if tenant_slug:
+            return f"t:{tenant_slug}", limits.tenant_rps
+
+        principal = request.state.get("principal")
+        if isinstance(principal, Principal):
+            return f"u:{principal.subject}", limits.user_rps
+
+        client = request.client
+        return f"ip:{client[0] if client else 'unknown'}", limits.ip_rps
+
+    async def _increment(self, key: str, window: int) -> int:
+        try:
+            return await self.cache.incr(key, ttl_s=2)
+        except Exception:
+            # 缓存不可用：降级为进程内计数（宁有限流也不放行洪水）
+            current_window, count = self._local.get(key, (window, 0))
+            if current_window != window:
+                count = 0
+            count += 1
+            self._local[key] = (window, count)
+            if len(self._local) > 10_000:
+                self._local.clear()
+            return count
+
+
+__all__ = ["RateLimitMiddleware"]

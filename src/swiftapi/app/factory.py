@@ -113,6 +113,7 @@ def build_app(settings: Settings) -> App:
         if settings.tenant.enabled
         else None,
         auth_verifier=verifier,
+        rate_limit_cache=cache,
     )
     install_tenant_isolation()
     register_exception_handlers(app)

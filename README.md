@@ -15,7 +15,7 @@
 | **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
 | **P2 数据层** | 引擎/UoW/CRUD ✅；方言适配器 ✅；迁移引擎 ✅；多租户 resolver ⬜ | 🚧 进行中 |
 | **P3 契约层** | StrictModel ✅ / 分页 ✅ / users 五层 ✅ / OpenAPI 定制 ⬜ | 🚧 进行中 |
-| **P4 韧性** | 重试/熔断/舱壁 ✅；缓存 ✅（memory/redis）；Outbox+中继+幂等 ✅；JWT ✅；限流/Streams/RabbitMQ ⬜ | 🚧 进行中 |
+| **P4 韧性** | 重试/熔断/舱壁/出站客户端 ✅；缓存 ✅；Outbox+中继+幂等 ✅；JWT ✅；限流 ✅；Streams/RabbitMQ 后端 ⬜ | 🚧 进行中 |
 | **P5 运维面** | 文档页 ✅（服务端渲染 OpenAPI）；管理后台 🚧（列表/编辑/审计/CSRF） | 🚧 进行中 |
 
 **目前可运行的是内核**：能起服务、能校验配置、能返回标准错误、能出指标和探针、能定义模型。业务模块与数据库连接尚未接入（P2）。
@@ -55,7 +55,7 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 make check    # = ruff + mypy --strict + import-linter + pytest
-make cov      # 覆盖率（当前 87.8%）
+make cov      # 覆盖率（当前 87.9%）
 ```
 
 ---
@@ -229,12 +229,25 @@ async def create_user(
 | `mark_processed` | `(event_id, consumer)` 唯一，重复投递返回 False |
 | `JwtVerifier` + `AuthMiddleware` | RS256/HS256，`tid` claim 直接喂给租户解析 |
 
-### 10. 文档页与管理后台（P5）
+### 10. 出站客户端与限流
+
+```python
+client = OutboundClient(base_url="https://pay.internal", timeout_s=1.0)
+response = await client.request("POST", "/charges", json=payload)  # 非幂等：不重试
+```
+
+组合顺序固定：**舱壁 → 熔断 → 重试（内含超时）**。舱壁先挡并发，熔断在重试外层（已熔断不再重试），超时保证单次尝试不超预算。
+
+限流：租户 / 用户 / IP 三级 key，1s 窗口原子计数（缓存不可用回落进程内），超限 `429 + Retry-After`。
+
+压测：`make bench BASE_URL=... RPS=500`（k6 脚本在 `tests/perf/load.js`）。
+
+### 11. 文档页与管理后台（P5）
 
 - `/docs`：服务端渲染 `/openapi.json`，**零 CDN、零构建、无 JS**；
 - `/admin`：注册模型即得列表/详情/编辑，写操作落 `platform.admin_audit`（before/after diff），CSRF 无状态 HMAC + IP 白名单 + `admin:view/edit` 权限。
 
-### 11. 迁移引擎（`swiftapi db`）
+### 12. 迁移引擎（`swiftapi db`）
 
 模型是唯一真相，迁移文件只存**目标结构快照**，执行时按当前库 diff 生成 DDL——同一份迁移可在三种方言上跑。
 
@@ -258,7 +271,7 @@ swiftapi db history
 - **破坏性拦截**：删列/删表默认拒绝，需 `--allow-destructive`；
 - **方言差异**：命名空间映射（PG schema / MySQL、SQLite 前缀）、类型按方言编译。
 
-### 12. 双基类模型层（`swiftapi.db`）
+### 13. 双基类模型层（`swiftapi.db`）
 
 ```python
 from swiftapi.db import BaseModel, TenantScopedModel
@@ -312,7 +325,7 @@ tests/
 | `core/app/config` 不得依赖业务模块 | import-linter |
 | `config` 不得依赖 `app/core` | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 80% | pytest-cov（当前 87.8%） |
+| 覆盖率 ≥ 80% | pytest-cov（当前 87.9%） |
 
 ---
 
