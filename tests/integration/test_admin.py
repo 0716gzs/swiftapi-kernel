@@ -83,14 +83,14 @@ async def test_list_and_edit_with_audit(client: httpx.AsyncClient, settings: Set
 
     page = await client.get("/admin/users", headers=headers)
     detail = await client.get(
-        f"/admin/users/{re.search(r'/admin/users/([0-9a-f-]+)', page.text).group(1)}",  # type: ignore[union-attr]
+        f"/admin/users/{re.search(r'/admin/users/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', page.text).group(1)}",  # type: ignore[union-attr]
         headers=headers,
     )
     assert detail.status_code == 200
     csrf = re.search(r"name='csrf' value='([0-9a-f]+)'", detail.text)
     assert csrf is not None
 
-    target = re.search(r'/admin/users/([0-9a-f-]+)', page.text).group(1)  # type: ignore[union-attr]
+    target = re.search(r'/admin/users/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', page.text).group(1)  # type: ignore[union-attr]
     updated = await client.post(
         f"/admin/users/{target}",
         data={"csrf": csrf.group(1), "display_name": "After"},
@@ -117,7 +117,7 @@ async def test_list_and_edit_with_audit(client: httpx.AsyncClient, settings: Set
 async def test_csrf_required(client: httpx.AsyncClient) -> None:
     headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
     page = await client.get("/admin/users", headers=headers)
-    target = re.search(r'/admin/users/([0-9a-f-]+)', page.text).group(1)  # type: ignore[union-attr]
+    target = re.search(r'/admin/users/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', page.text).group(1)  # type: ignore[union-attr]
     response = await client.post(
         f"/admin/users/{target}", data={"display_name": "Hacked"}, headers=headers
     )
@@ -129,3 +129,36 @@ async def test_member_cannot_open_admin(client: httpx.AsyncClient) -> None:
     headers = {"authorization": f"Bearer {_token(['member'], str(uuid.uuid4()))}"}
     response = await client.get("/admin/users", headers=headers)
     assert response.status_code == 403
+
+
+async def test_export_csv(client: httpx.AsyncClient) -> None:
+    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
+    response = await client.get("/admin/users/export.csv", headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "admin-target@example.com" in response.text
+    assert response.headers["content-disposition"].startswith("attachment")
+
+
+async def test_admin_js_is_served(client: httpx.AsyncClient) -> None:
+    response = await client.get("/admin/static/admin.js")
+    assert response.status_code == 200
+    assert "application/javascript" in response.headers["content-type"]
+    assert "fetch(" in response.text
+
+
+async def test_bulk_disable_with_csrf(client: httpx.AsyncClient) -> None:
+    subject = str(uuid.uuid4())
+    headers = {"authorization": f"Bearer {_token(['admin'], subject)}"}
+    page = await client.get("/admin/users", headers=headers)
+    csrf = re.search(r"name='csrf' value='([0-9a-f]+)'", page.text)
+    target = re.search(r"name='ids' value='([0-9a-f-]+)'", page.text)
+    assert csrf and target
+
+    response = await client.post(
+        "/admin/users/bulk",
+        data={"csrf": csrf.group(1), "ids": target.group(1), "action": "disable"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert "已禁用" in response.text

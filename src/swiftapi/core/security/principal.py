@@ -13,7 +13,9 @@ from swiftapi.core.errors.base import PermissionDenied, Unauthenticated
 from swiftapi.core.http.request import Request
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    "admin": frozenset({"users:read", "users:write", "admin:view", "admin:edit"}),
+    "admin": frozenset(
+        {"users:read", "users:write", "admin:view", "admin:edit", "admin:export", "admin:dangerous"}
+    ),
     "member": frozenset({"users:read"}),
 }
 

@@ -15,8 +15,8 @@
 | **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
 | **P2 数据层** | 引擎/UoW/CRUD ✅；方言适配器 ✅；迁移引擎 ✅；多租户 resolver ⬜ | 🚧 进行中 |
 | **P3 契约层** | StrictModel ✅ / 分页 ✅ / users 五层 ✅ / OpenAPI 定制 ⬜ | 🚧 进行中 |
-| **P4 韧性** | 重试/熔断/舱壁/出站客户端 ✅；缓存 ✅；Outbox+中继+幂等 ✅；JWT ✅；限流 ✅；Streams/RabbitMQ 后端 ⬜ | 🚧 进行中 |
-| **P5 运维面** | 文档页 ✅（服务端渲染 OpenAPI）；管理后台 🚧（列表/编辑/审计/CSRF） | 🚧 进行中 |
+| **P4 韧性** | 出站客户端 ✅；缓存 ✅；Outbox+中继+幂等 ✅；JWT ✅；限流 ✅；Redis Streams ✅（真实验证）；RabbitMQ 生产端 ✅ | 🚧 进行中 |
+| **P5 运维面** | 文档页 ✅；管理后台 ✅（列表/编辑/批量/CSV/局部刷新/审计）；TS 类型生成 ✅ | ✅ 主要能力完成 |
 
 **目前可运行的是内核**：能起服务、能校验配置、能返回标准错误、能出指标和探针、能定义模型。业务模块与数据库连接尚未接入（P2）。
 
@@ -329,7 +329,17 @@ tests/
 
 ---
 
-## 下一步（P2）
+## 实测基线（2026-11-29，本机）
+
+```
+/livez    5000 req / 50 并发 → 1132 RPS · p50 41ms · p95 61ms · p99 132ms · 0 错误
+/version  5000 req / 50 并发 → 1060 RPS · p50 42ms · p95 66ms · p99 258ms · 0 错误
+```
+
+测法：`python tests/perf/load.py --url ... --total 5000 --concurrency 50`（asyncio + httpx）。
+**客户端是 Python，受 GIL 限制，数字偏保守**；k6 复测见 `make bench`。目标值（p99≤15ms / 4000 RPS）仍未验证。
+
+## 下一步
 
 1. `core/db/engine.py` + `session.py`：引擎生命周期、只读副本路由、SQLite WAL；
 2. `unit_of_work.py`：用例层事务边界（异常必回滚）；

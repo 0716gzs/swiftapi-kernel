@@ -22,6 +22,7 @@ from swiftapi.core.docs.router import build_docs_router
 from swiftapi.core.errors.handlers import register_exception_handlers
 from swiftapi.core.http import App
 from swiftapi.core.http.middleware import install_default_middlewares
+from swiftapi.core.messaging.factory import create_bus
 from swiftapi.core.observability import metrics
 from swiftapi.core.observability.logging import configure_logging
 from swiftapi.core.security.jwt import JwtVerifier
@@ -95,6 +96,9 @@ def build_app(settings: Settings) -> App:
     app.state.health = health
 
     cache = create_cache(settings)
+    bus = create_bus(settings)
+    app.state.bus = bus
+    container.register_value("bus", bus)
     app.state.cache = cache
     container.register_value("cache", cache)
 

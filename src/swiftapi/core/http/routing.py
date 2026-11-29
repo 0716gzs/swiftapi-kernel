@@ -170,14 +170,20 @@ class Router:
     # ---------------- 匹配 ----------------
 
     def resolve(self, method: str, path: str) -> tuple[Route, dict[str, str]]:
+        """字面量路由优先于带参数的路由（`/admin/x/export.csv` 不该被 `/{slug}/{id}` 抢走）。"""
+        matches: list[tuple[int, Route, dict[str, str]]] = []
         allowed: set[str] = set()
         for route in self.routes:
             params = route.match(path)
             if params is None:
                 continue
-            if method in route.methods or (method == "HEAD" and "GET" in route.methods):
-                return route, params
             allowed |= route.methods
+            if method in route.methods or (method == "HEAD" and "GET" in route.methods):
+                matches.append((len(route.param_names), route, params))
+        if matches:
+            matches.sort(key=lambda item: item[0])
+            _, route, params = matches[0]
+            return route, params
         if allowed:
             raise MethodNotAllowed(allowed=sorted(allowed))
         raise NotFound(f"路径不存在: {path}")

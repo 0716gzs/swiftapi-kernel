@@ -85,6 +85,14 @@ class Request:
         parsed = parse_qsl(raw.decode("utf-8"), keep_blank_values=True)
         return {key: value for key, value in parsed}
 
+    async def form_multi(self) -> dict[str, list[str]]:
+        """保留重复键（批量操作的 `ids` 会用多次）。"""
+        raw = await self.body()
+        multi: dict[str, list[str]] = {}
+        for key, value in parse_qsl(raw.decode("utf-8"), keep_blank_values=True):
+            multi.setdefault(key, []).append(value)
+        return multi
+
     async def json(self) -> Any:
         raw = await self.body()
         if not raw:

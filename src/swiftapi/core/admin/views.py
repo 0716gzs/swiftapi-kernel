@@ -18,6 +18,19 @@ from swiftapi.core.http import Depends, HTMLResponse, Query, Request, Response, 
 from swiftapi.core.security.principal import Principal, require_permission
 from swiftapi.core.tenant.context import current_tenant
 
+_ADMIN_JS = """
+// 局部刷新：批量操作提交后只替换列表区域，不整页跳转。
+document.addEventListener('submit', async (event) => {
+  const form = event.target;
+  if (!form.matches("form[data-bulk]")) return;
+  event.preventDefault();
+  const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+  const html = await response.text();
+  const target = form.closest('.bulk-area') || form.parentElement;
+  if (target) target.innerHTML = html;
+});
+"""
+
 _CSS = """
 body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;margin:24px;color:#1f2328;background:#fff}
 h1{font-size:20px;margin:0 0 16px} h2{font-size:16px;margin:24px 0 8px}
@@ -40,7 +53,7 @@ def _page(title: str, body: str) -> str:
 
 
 def _render_list(item: AdminModel, rows: list[Any], *, base: str) -> str:
-    head = "".join(f"<th>{escape(field)}</th>" for field in item.list_fields)
+    head = "<th>选择</th>" + "".join(f"<th>{escape(field)}</th>" for field in item.list_fields)
     body = ""
     for row in rows:
         cells = "".join(
@@ -48,7 +61,7 @@ def _render_list(item: AdminModel, rows: list[Any], *, base: str) -> str:
             f"{escape(str(getattr(row, field)))}</a></td>"
             for field in item.list_fields
         )
-        body += f"<tr>{cells}</tr>"
+        body += f"<tr><td><input type='checkbox' name='ids' value='{escape(str(row.id))}'></td>{cells}</tr>"
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
@@ -117,8 +130,14 @@ def build_admin_router(
         body = (
             f"<form method='get'><input name='q' value='{escape(q or '')}' placeholder='搜索'>"
             "<button type='submit'>搜索</button></form>"
+            + f"<form method='post' action='{escape(settings.admin.path)}/{escape(slug)}/bulk' "
+            "data-bulk='1'>"
+            + f"<input type='hidden' name='csrf' value='{escape(issue_csrf(settings, str(principal.subject)))}'>"
             + _render_list(item, rows, base=settings.admin.path)
+            + "<p><button type='submit' name='action' value='disable'>批量禁用</button>"
+            f" <a href='{escape(settings.admin.path)}/{escape(slug)}/export.csv'>导出 CSV</a></p></form>"
             + f"<p class='note'>tenant: {escape(tenant.slug if tenant else '-')}</p>"
+            + f"<script src='{escape(settings.admin.path)}/static/admin.js'></script>"
         )
         return HTMLResponse(_page(f"管理后台 · {slug}", body))
 
@@ -187,6 +206,79 @@ def build_admin_router(
         return HTMLResponse(
             _page("已保存", f"<p>已更新 {escape(slug)}/{escape(obj_id)}（{len(changes)} 个字段）</p>")
         )
+
+    @router.post(f"{settings.admin.path}/{{slug}}/bulk", include_in_schema=False)
+    async def bulk(
+        request: Request,
+        slug: str,
+        uow: Annotated[UnitOfWork, Depends("uow")],
+        principal: Annotated[Principal, Depends(require_permission("admin:edit"))],
+    ) -> Response:
+        _guard(request)
+        item = registry.get(slug)
+        if item is None:
+            raise NotFound(f"未注册的后台模型: {slug}")
+        form = await request.form_multi()
+        csrf = (form.get("csrf") or [""])[0]
+        if not verify_csrf(settings, str(principal.subject), csrf):
+            raise PermissionDenied("CSRF 校验失败")
+
+        from uuid import UUID as _UUID
+
+        ids = [_UUID(value) for value in form.get("ids", [])]
+        if len(ids) > 100:
+            raise PermissionDenied("单次批量操作不得超过 100 条")
+
+        changed = 0
+        async with uow:
+            for obj_id in ids:
+                row = await uow.session.get(item.model, obj_id)
+                if row is None or not hasattr(row, "status"):
+                    continue
+                before = {"status": getattr(row, "status", None)}
+                row.status = "disabled"
+                await uow.session.flush()
+                await record(
+                    uow.session,
+                    actor_id=str(principal.subject),
+                    action="bulk_disable",
+                    model=slug,
+                    object_id=str(obj_id),
+                    changes={"status": {"before": before["status"], "after": "disabled"}},
+                )
+                changed += 1
+        return HTMLResponse(_page("批量完成", f"<p>已禁用 {changed} 条</p>"))
+
+    @router.get(f"{settings.admin.path}/{{slug}}/export.csv", include_in_schema=False)
+    async def export(
+        request: Request,
+        slug: str,
+        uow: Annotated[UnitOfWork, Depends("uow")],
+        principal: Annotated[Principal, Depends(require_permission("admin:export"))],
+    ) -> Response:
+        _guard(request)
+        item = registry.get(slug)
+        if item is None:
+            raise NotFound(f"未注册的后台模型: {slug}")
+        import csv
+        import io
+
+        async with uow:
+            rows = list((await uow.session.execute(select(item.model).limit(1000))).scalars())
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(item.list_fields)
+        for row in rows:
+            writer.writerow([getattr(row, field, "") for field in item.list_fields])
+        return Response(
+            buffer.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"content-disposition": f'attachment; filename="{slug}.csv"'},
+        )
+
+    @router.get(f"{settings.admin.path}/static/admin.js", include_in_schema=False)
+    async def admin_js(request: Request) -> Response:
+        return Response(_ADMIN_JS.encode(), media_type="application/javascript")
 
     return router
 

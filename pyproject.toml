@@ -34,6 +34,7 @@ sqlite = ["aiosqlite>=0.20"]
 postgres = ["asyncpg>=0.30"]
 mysql = ["asyncmy>=0.2"]
 cache = ["redis>=5.0"]
+rabbitmq = ["aio-pika>=9.4"]
 dev = [
   "uvicorn[standard]>=0.32",
   "aiosqlite>=0.20",
@@ -111,7 +112,7 @@ files = ["src"]
 exclude = ["src/swiftapi/modules/_template"]
 
 [[tool.mypy.overrides]]
-module = ["prometheus_client.*", "structlog.*", "redis.*"]
+module = ["prometheus_client.*", "structlog.*", "redis.*", "aio_pika.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]

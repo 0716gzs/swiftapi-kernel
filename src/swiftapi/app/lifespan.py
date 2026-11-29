@@ -61,6 +61,9 @@ def build_lifespan(
             cache = getattr(app.state, "cache", None)
             if cache is not None:
                 await cache.close()
+            bus = getattr(app.state, "bus", None)
+            if bus is not None:
+                await bus.close()
             await container.aclose()
             logger.info(
                 "app.stopped",
