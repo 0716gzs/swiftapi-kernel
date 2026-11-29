@@ -15,6 +15,13 @@ from swiftapi.core.http.params import Binding, build_plan
 Handler = Callable[..., Awaitable[Any]]
 
 
+def join_path(prefix: str, path: str) -> str:
+    """拼接前缀与路径；`""` 视为根，`"/"` 不产生重复斜杠。"""
+    if not path or path == "/":
+        return prefix or "/"
+    return f"{prefix}{path}"
+
+
 class RouteConflictError(ValueError):
     """同一 path + method 重复注册：启动期直接失败，而不是静默覆盖。"""
 
@@ -91,15 +98,16 @@ class Router:
         include_in_schema: bool = True,
     ) -> Route:
         method_set = frozenset({method.upper() for method in methods})
+        full_path = join_path(self.prefix, path)
         for existing in self.routes:
-            if existing.path == f"{self.prefix}{path}" and existing.methods & method_set:
+            if existing.path == full_path and existing.methods & method_set:
                 conflict = sorted(existing.methods & method_set)
                 raise RouteConflictError(
                     f"路由冲突: {conflict} {existing.path} 已注册（handler: {existing.name}）"
                 )
 
         route = Route(
-            path=f"{self.prefix}{path}" or "/",
+            path=full_path,
             methods=frozenset({method.upper() for method in methods}),
             handler=handler,
             summary=summary or (handler.__doc__ or "").strip().split("\n")[0] or None,
@@ -145,7 +153,7 @@ class Router:
         for route in router.routes:
             self.routes.append(
                 Route(
-                    path=f"{base}{route.path}",
+                    path=join_path(base, route.path),
                     methods=route.methods,
                     handler=route.handler,
                     plan=route.plan,

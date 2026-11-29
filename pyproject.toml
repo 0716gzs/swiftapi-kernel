@@ -115,9 +115,9 @@ ignore_missing_imports = true
 root_packages = ["swiftapi"]
 
 [[tool.importlinter.contracts]]
-name = "core / app / config 不得依赖业务模块"
+name = "core / config 不得依赖业务模块（app 是组合根，允许装配）"
 type = "forbidden"
-source_modules = ["swiftapi.core", "swiftapi.app", "swiftapi.config"]
+source_modules = ["swiftapi.core", "swiftapi.config"]
 forbidden_modules = ["swiftapi.modules"]
 
 [[tool.importlinter.contracts]]

@@ -20,7 +20,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, get_type_hints
+from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -105,7 +105,7 @@ def _is_model(annotation: Any) -> bool:
 def build_plan(handler: Callable[..., Any]) -> list[Binding]:
     """在注册期解析签名，运行期不再做反射。"""
     try:
-        hints = get_type_hints(handler)
+        hints = get_type_hints(handler, include_extras=True)
     except Exception:  # 注解无法解析时退回原始注解，不让注册期崩溃
         hints = {}
     bindings: list[Binding] = []
@@ -114,6 +114,30 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
             raise TypeError(f"{handler.__name__} 不接受 *args/**kwargs 参数")
         annotation = hints.get(name, parameter.annotation)
         default = parameter.default
+
+        # 支持 Annotated[T, Depends("key")] / Annotated[T, Query()]
+        metadata: tuple[Any, ...] = ()
+        if get_origin(annotation) is Annotated:
+            base, *metadata_items = get_args(annotation)
+            metadata = tuple(metadata_items)
+            annotation = base
+
+        annotated_depends = next((item for item in metadata if isinstance(item, Depends)), None)
+        annotated_marker = next((item for item in metadata if isinstance(item, Marker)), None)
+
+        if annotated_depends is not None:
+            bindings.append(
+                Binding(
+                    name=name,
+                    kind="depends",
+                    alias=name,
+                    required=True,
+                    annotation=Any,
+                    dependency=annotated_depends.dependency,
+                    key=annotated_depends.key,
+                )
+            )
+            continue
 
         if isinstance(default, Depends):
             bindings.append(
@@ -133,7 +157,7 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
             bindings.append(Binding(name=name, kind="request", alias=name, required=True, annotation=Request))
             continue
 
-        marker = default if isinstance(default, Marker) else None
+        marker = annotated_marker or (default if isinstance(default, Marker) else None)
         kind = marker.kind if marker else None
         alias = (marker.alias if marker else None) or name
 

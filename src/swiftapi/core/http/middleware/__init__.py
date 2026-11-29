@@ -18,6 +18,7 @@ from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
 from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
 from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
 from swiftapi.core.http.middleware.security_headers import SecurityHeadersMiddleware
+from swiftapi.core.http.middleware.tenant import TenantMiddleware
 from swiftapi.core.http.middleware.timing import TimingMiddleware
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -29,12 +30,18 @@ __all__ = [
     "CORSMiddleware",
     "RequestIDMiddleware",
     "SecurityHeadersMiddleware",
+    "TenantMiddleware",
     "TimingMiddleware",
     "install_default_middlewares",
 ]
 
 
-def install_default_middlewares(app: App, settings: Settings) -> None:
+def install_default_middlewares(
+    app: App,
+    settings: Settings,
+    *,
+    tenant_resolver: object | None = None,
+) -> None:
     app.add_middleware(AccessLogMiddleware, enabled=settings.server.access_log)
     app.add_middleware(TimingMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.server.max_request_body_bytes)
@@ -44,5 +51,9 @@ def install_default_middlewares(app: App, settings: Settings) -> None:
             CORSMiddleware,
             allow_origins=settings.security.cors_allow_origins,
             allow_credentials=True,
+        )
+    if tenant_resolver is not None:
+        app.add_middleware(
+            TenantMiddleware, settings=settings, resolver=tenant_resolver
         )
     app.add_middleware(RequestIDMiddleware)

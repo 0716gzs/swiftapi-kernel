@@ -20,6 +20,10 @@ from swiftapi.core.http import App
 from swiftapi.core.http.middleware import install_default_middlewares
 from swiftapi.core.observability import metrics
 from swiftapi.core.observability.logging import configure_logging
+from swiftapi.core.tenant.catalog import StaticTenantCatalog
+from swiftapi.core.tenant.isolation import install_tenant_isolation
+from swiftapi.core.tenant.resolver import TenantResolverService
+from swiftapi.modules.users import router as users_router
 from swiftapi.version import __version__
 
 
@@ -83,9 +87,21 @@ def build_app(settings: Settings) -> App:
     app.state.container = container
     app.state.health = health
 
-    install_default_middlewares(app, settings)
+    catalog = StaticTenantCatalog(strategy=settings.tenant.strategy)
+    catalog.register(settings.tenant.default_slug)
+    app.state.tenant_catalog = catalog
+
+    install_default_middlewares(
+        app,
+        settings,
+        tenant_resolver=TenantResolverService(settings, catalog)
+        if settings.tenant.enabled
+        else None,
+    )
+    install_tenant_isolation()
     register_exception_handlers(app)
     app.include_router(build_system_router(settings, health))
+    app.include_router(users_router, prefix="/api/v1")
     return app
 
 
