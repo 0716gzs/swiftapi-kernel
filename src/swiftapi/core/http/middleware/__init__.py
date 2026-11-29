@@ -1,0 +1,37 @@
+"""中间件装配：顺序即安全边界，不可随意调整（架构文档 §9.2）。
+
+Starlette 的 `add_middleware` 后加者在外层，因此这里按"内 → 外"顺序添加：
+access_log → timing → body_limit → security_headers → request_id
+
+为什么不直接用框架自带的 `max_body_size`：它在超限时返回 text/plain 的 413，
+破坏"所有错误都是 problem+json"的契约，故保留自研实现（见 body_limit.py）。
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from swiftapi.config.environments import is_production
+from swiftapi.config.settings import Settings
+from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
+from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
+from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
+from swiftapi.core.http.middleware.security_headers import SecurityHeadersMiddleware
+from swiftapi.core.http.middleware.timing import TimingMiddleware
+
+__all__ = [
+    "AccessLogMiddleware",
+    "BodyLimitMiddleware",
+    "RequestIDMiddleware",
+    "SecurityHeadersMiddleware",
+    "TimingMiddleware",
+    "install_default_middlewares",
+]
+
+
+def install_default_middlewares(app: FastAPI, settings: Settings) -> None:
+    app.add_middleware(AccessLogMiddleware, enabled=settings.server.access_log)
+    app.add_middleware(TimingMiddleware)
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.server.max_request_body_bytes)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=is_production(settings))
+    app.add_middleware(RequestIDMiddleware)

@@ -1,0 +1,50 @@
+"""启动/关闭编排（架构文档 §26）。
+
+顺序原则：
+- 启动：先校验依赖图，再置 ready，最后打启动摘要；
+- 关闭：先置 not-ready（摘流量），再等/关资源，最后退出。
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from swiftapi.config.settings import Settings
+from swiftapi.core.container import Container
+from swiftapi.core.db.health import HealthRegistry
+from swiftapi.core.observability.logging import get_logger
+from swiftapi.version import __version__
+
+logger = get_logger("swiftapi.lifecycle")
+
+
+def build_lifespan(
+    settings: Settings,
+    container: Container,
+    health: HealthRegistry,
+) -> object:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # 1) 依赖图校验：缺失/环/作用域倒挂 → 直接拒绝启动
+        container.seal()
+        # 2) 就绪
+        app.state.ready = True
+        logger.info(
+            "app.started",
+            version=__version__,
+            env=settings.app.env.value,
+            config=settings.redacted_summary(),
+        )
+        try:
+            yield
+        finally:
+            # 3) 优雅停机：先摘流量，再释放资源
+            app.state.ready = False
+            health.invalidate()
+            await container.aclose()
+            logger.info("app.stopped", version=__version__)
+
+    return lifespan

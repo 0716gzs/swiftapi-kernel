@@ -1,0 +1,110 @@
+"""`swiftapi` 命令行：配置查看、启动自检、本地启动。
+
+CLI 只做"人要看的事"，不承担任何业务逻辑，也不连接数据库。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from swiftapi.config.settings import SettingsError, load_settings
+from swiftapi.version import __version__
+
+app = typer.Typer(
+    name="swiftapi",
+    help="SwiftAPI 工程内核 CLI",
+    no_args_is_help=True,
+    add_completion=False,
+)
+config_app = typer.Typer(help="配置：查看生效值（已脱敏）", no_args_is_help=True)
+app.add_typer(config_app, name="config")
+
+console = Console()
+
+
+def _load_or_exit() -> object:
+    try:
+        return load_settings()
+    except SettingsError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+
+@app.command()
+def version() -> None:
+    """打印版本号。"""
+    console.print(f"swiftapi {__version__}")
+
+
+@config_app.command("show")
+def config_show() -> None:
+    """打印生效配置摘要（密钥只显示指纹）。"""
+    settings = _load_or_exit()
+    summary = settings.redacted_summary()  # type: ignore[attr-defined]
+    console.print_json(json.dumps(summary, ensure_ascii=False, default=str))
+
+
+@app.command()
+def check() -> None:
+    """启动自检：配置校验 + 依赖图校验（不连接任何外部服务）。"""
+    from swiftapi.app.factory import build_container
+
+    settings = _load_or_exit()
+    container = build_container(settings)  # type: ignore[arg-type]
+
+    table = Table(title="启动自检")
+    table.add_column("检查项")
+    table.add_column("结果")
+
+    table.add_row("配置加载", "[green]OK[/green]")
+    try:
+        container.seal()
+        table.add_row("依赖图", f"[green]OK[/green]（{len(container.keys)} 个 provider）")
+    except Exception as exc:
+        table.add_row("依赖图", f"[red]FAIL[/red] {exc}")
+        console.print(table)
+        raise typer.Exit(code=1) from exc
+
+    table.add_row("数据库方言", settings.database.dialect)  # type: ignore[attr-defined]
+    table.add_row("多租户", "开启" if settings.tenant.enabled else "关闭")  # type: ignore[attr-defined]
+    console.print(table)
+
+
+@app.command()
+def run(
+    host: str = typer.Option("0.0.0.0", help="监听地址"),
+    port: int = typer.Option(8000, help="监听端口"),
+    reload: bool = typer.Option(False, help="开发模式自动重载"),
+) -> None:
+    """本地启动服务（生产请用 uvicorn/gunicorn 直接托管）。"""
+    import uvicorn
+
+    if reload:
+        uvicorn.run(
+            "swiftapi.app.factory:create_app",
+            factory=True,
+            host=host,
+            port=port,
+            reload=True,
+        )
+    else:
+        from swiftapi.app.factory import create_app
+
+        uvicorn.run(create_app(), host=host, port=port)
+
+
+def main() -> None:  # pragma: no cover - 进程入口
+    try:
+        app()
+    except SettingsError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

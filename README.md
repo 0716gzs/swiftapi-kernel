@@ -1,2 +1,204 @@
 # SwiftAPI
-SwiftAPI
+
+**异步微服务工程内核** —— 站在 FastAPI 之上，补齐"从 hello world 到能上生产"之间那段没人愿意写、但每个团队都要重写一遍的代码。
+
+不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户。
+
+> 完整设计见 [架构设计文档](docs/后端架构设计/架构设计文档.md)（33 章）。
+
+---
+
+## 当前进度
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| **P1 内核骨架** | 统一 Settings、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成 |
+| P2 数据层 | 引擎/会话/UoW/CRUD 基类、方言适配器、迁移引擎 | ⬜ 待开始 |
+| P3 契约层 | StrictModel、分页、users 模块、OpenAPI 定制 | ⬜ 待开始 |
+| P4 韧性 | 超时/重试/熔断/限流/幂等/Outbox、缓存与消息后端 | ⬜ 待开始 |
+| P5 运维面 | 文档页（重写 Swagger UI）、管理后台 | ⬜ 待开始 |
+
+**目前可运行的是内核**：能起服务、能校验配置、能返回标准错误、能出指标和探针、能定义模型。业务模块与数据库连接尚未接入（P2）。
+
+---
+
+## 快速开始
+
+```bash
+# 1) 环境：Python 3.12+、uv
+uv venv --python 3.12 .venv
+uv pip install -e ".[dev]"
+
+# 2) 启动（开发模式，自动重载）
+make dev
+
+# 3) 验证
+curl -s localhost:8000/livez      # {"status":"ok"}
+curl -s localhost:8000/readyz     # 依赖检查
+curl -s localhost:8000/version    # 版本与环境
+curl -s localhost:8000/metrics    # Prometheus 指标
+curl -s localhost:8000/openapi.json | head -c 200
+```
+
+启动后会打印一条 `app.started` 结构化日志，其中 `config` 字段是**脱敏后的生效配置摘要**（含数据库方言、池大小、缓存后端、租户策略、JWT 指纹），排障时第一眼就看它。
+
+### CLI
+
+```bash
+swiftapi version          # 版本
+swiftapi config show      # 生效配置（密钥只显示指纹）
+swiftapi check            # 启动自检：配置 + 依赖图（不连接任何外部服务）
+swiftapi run --reload     # 本地启动
+```
+
+### 质量门禁
+
+```bash
+make check    # = ruff + mypy --strict + import-linter + pytest
+make cov      # 覆盖率（当前 92%）
+```
+
+---
+
+## 已实现的能力
+
+### 1. 统一配置（`config/settings.py`）
+
+**全项目只有一个 `Settings`**：任何模块不得读 `os.environ`，不得自建 `BaseSettings`。
+
+- 嵌套环境变量：`SWIFTAPI__DATABASE__URL`、`SWIFTAPI__CACHE__BACKEND`
+- 启动即校验，且**组合非法直接拒绝启动**：
+
+```bash
+$ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
+配置校验失败：
+  - __root__: 配置组合非法：
+  - SQLite 为单写者，SWIFTAPI__SERVER__WORKERS 必须为 1（架构文档 §16.7）
+```
+
+已覆盖的规则：SQLite 单写者 / 连接数预算 / 超时预算递减 / redis 无 url / 生产禁用内存缓存 / 生产禁用进程内总线 / 生产 CORS 不得 `*` / 生产开启文档页必须鉴权 / 生产管理后台必须 IP 白名单 / 租户池总量不超库上限。
+
+- `frozen=True`，运行期不可改；密钥一律 `SecretStr`，摘要里只输出指纹。
+
+### 2. 显式 DI 容器（`core/container.py`）
+
+三作用域（`singleton` / `request` / `transient`），**启动期校验依赖图**：
+
+```
+依赖图不完整：
+  ✗ 缺失 provider: "cache"（被 "service" 依赖）
+
+检测到循环依赖：
+  a → b → a
+
+作用域校验失败：
+  ✗ 作用域倒挂: singleton 级 "cache" 依赖了 request 级 "session"（路径: cache → session）
+```
+
+校验通过后 `seal()` 冻结，运行期注册直接报错。
+
+### 3. 错误契约（`core/errors`）
+
+所有错误统一 `application/problem+json`（RFC 9457），`code` 来自 `ErrorCode` 枚举：
+
+```json
+{
+  "type": "https://errors.swiftapi.dev/validation",
+  "title": "Request validation failed",
+  "status": 422,
+  "code": "VALIDATION_ERROR",
+  "detail": "2 field(s) failed validation",
+  "instance": "/users",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "errors": [{"loc": ["body", "email"], "msg": "String should match pattern ...", "type": "string_pattern_mismatch"}]
+}
+```
+
+- 32 个错误码已注册（平台 / 多租户 / 用户域），启动时 `assert` 每个码都有 spec；
+- 422 **不回显原始输入值**（防止密码进日志/响应）；
+- 500 只回固定文案，堆栈只进日志。
+
+### 4. 可观测性（`core/observability`）
+
+- `request_id` / `trace_id` 贯穿：接受 W3C `traceparent`，无则生成，响应头回写；
+- 结构化 JSON 日志，字段固定（`method/path/route/status/duration_ms/trace_id/request_id`）；
+- Prometheus RED 指标，`route` 标签用**路由模板**（避免用户 ID 打爆基数）；
+- `/livez` 不查依赖、`/readyz` 查依赖（1s 超时 + 5s 缓存）、`/metrics`。
+
+### 5. 纯 ASGI 中间件（`core/http/middleware`）
+
+顺序固定：`request_id → security_headers → body_limit → timing → access_log`。
+
+- 全部纯 ASGI（不用 `BaseHTTPMiddleware`，避免额外 task 与缓冲）；
+- 请求体超限返回 **problem+json 的 413**（框架自带的返回 text/plain，破坏契约，故自研）；
+- 安全头含 CSP / HSTS（生产自动开启）/ XCTO / Referrer-Policy。
+
+### 6. 双基类模型层（`swiftapi.db`）
+
+```python
+from swiftapi.db import BaseModel, TenantScopedModel
+
+class Country(BaseModel):          # 通用表：直接导入，无租户概念
+    __tablename__ = "country"
+    code: Mapped[str] = mapped_column(ShortText(2), primary_key=True)
+
+class Invoice(TenantScopedModel):  # 租户表：自动加 tenant_id + 索引 + 过滤
+    __tablename__ = "invoice"
+    id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True)
+```
+
+- 声明式 Mixin：`TimestampMixin` / `SoftDeleteMixin` / `VersionMixin` / `AuditMixin`；
+- 结构化守卫：重复声明 `tenant_id`、或普通模型偷偷加 `tenant_id` → **直接 `TypeError`**（`__allow_tenant_column__` 是审计类表的显式逃生口）；
+- `__snapshot__()` 产出结构快照，供 P2 迁移引擎做 diff；
+- 命名约定统一（`ix_` / `uq_` / `ck_` / `fk_` / `pk_`）。
+
+---
+
+## 目录
+
+```
+src/swiftapi/
+├── app/            # factory（唯一装配入口）/ lifespan / routers
+├── config/         # 统一 Settings + 环境差异 + 常量
+├── core/
+│   ├── container.py        # DI 容器（三作用域 + 启动校验）
+│   ├── errors/             # 错误码 / problem+json / 处理器
+│   ├── http/middleware/    # 纯 ASGI 中间件（一个文件一个关注点）
+│   ├── db/                 # BaseModel / TenantScopedModel / Mixin / 类型 / 健康检查
+│   └── observability/      # context / logging / metrics
+├── modules/        # 业务模块（P3 起按 api/schema/model/crud/service 五层生成）
+├── db.py           # 公共模型 API（业务只从这里导入基类）
+└── cli/            # swiftapi 命令行
+tests/
+├── unit/           # 不连网、不连库、不读真实时钟
+└── integration/    # 应用生命周期等
+```
+
+---
+
+## 约定（会被 CI 强制执行）
+
+| 约定 | 手段 |
+|---|---|
+| 业务模型只能用 `swiftapi.db.BaseModel` / `TenantScopedModel` | ruff `banned-api` 拦截 `DeclarativeBase` |
+| 校验模型只能用 `StrictModel`（P3 提供） | ruff `banned-api` 拦截 `pydantic.BaseModel` |
+| `core/app/config` 不得依赖业务模块 | import-linter |
+| `config` 不得依赖 `app/core` | import-linter |
+| 公共 API 无 `Any` | mypy `--strict` |
+| 覆盖率 ≥ 80% | pytest-cov（当前 92%） |
+
+---
+
+## 下一步（P2）
+
+1. `core/db/engine.py` + `session.py`：引擎生命周期、只读副本路由、SQLite WAL；
+2. `unit_of_work.py`：用例层事务边界（异常必回滚）；
+3. `crud/base.py`：分页/过滤/排序/软删/乐观锁；
+4. `dialects/`：PG / MySQL / SQLite 适配器与能力矩阵；
+5. `migrate/`：模型内省 → 快照 diff → 确定性 DDL → 执行器（含 SQLite batch 重建）。
+
+---
+
+## License
+
+Apache-2.0

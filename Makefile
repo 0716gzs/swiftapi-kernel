@@ -1,0 +1,50 @@
+PY ?= .venv/bin/python
+SWIFTAPI ?= $(PY) -m swiftapi.cli.main
+
+.PHONY: help install dev run test cov lint fmt type check arch clean
+
+help:
+	@echo "make install  安装依赖（含 dev）"
+	@echo "make dev      开发模式启动（自动重载）"
+	@echo "make run      生产模式启动"
+	@echo "make test     单元 + 集成测试"
+	@echo "make cov      覆盖率"
+	@echo "make lint     ruff 检查"
+	@echo "make fmt      ruff 格式化"
+	@echo "make type     mypy 严格模式"
+	@echo "make arch     分层依赖检查（import-linter）"
+	@echo "make check    lint + type + arch + test 全量门禁"
+
+install:
+	uv pip install -e ".[dev]"
+
+dev:
+	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --reload --port 8000
+
+run:
+	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --host 0.0.0.0 --port 8000 --workers 1
+
+test:
+	$(PY) -m pytest
+
+cov:
+	$(PY) -m pytest --cov --cov-report=term-missing
+
+lint:
+	$(PY) -m ruff check src tests
+
+fmt:
+	$(PY) -m ruff format src tests
+	$(PY) -m ruff check --fix src tests
+
+type:
+	$(PY) -m mypy
+
+arch:
+	.venv/bin/lint-imports
+
+check: lint type arch test
+
+clean:
+	rm -rf .pytest_cache .mypy_cache .ruff_cache htmlcov .coverage coverage.xml
+	find . -name "__pycache__" -type d -prune -exec rm -rf {} +

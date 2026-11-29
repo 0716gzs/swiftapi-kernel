@@ -1,0 +1,119 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "swiftapi"
+version = "0.1.0"
+description = "异步微服务工程内核：Pydantic 契约、显式 DI、用例层事务、Outbox、多方言、多租户"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "SwiftAPI" }]
+keywords = ["fastapi", "async", "microservice", "pydantic", "multi-tenant"]
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Framework :: FastAPI",
+  "License :: OSI Approved :: Apache Software License",
+]
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.6",
+  "structlog>=24.4",
+  "orjson>=3.10",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "prometheus-client>=0.21",
+  "typer>=0.15",
+  "rich>=13.9",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=6.0",
+  "httpx>=0.28",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "import-linter>=2.1",
+]
+
+[project.scripts]
+swiftapi = "swiftapi.cli.main:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/swiftapi"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["src/swiftapi"]
+omit = ["src/swiftapi/cli/*"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+extend-exclude = [".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C90", "N", "ASYNC", "RUF"]
+ignore = [
+  "E501",   # 行宽由 formatter 控制
+  "B008",   # FastAPI 的 Depends() 默认值是官方写法
+  "RUF001", # 允许中文全角标点出现在字符串里
+  "RUF002",
+  "RUF003",
+  "N818",   # 领域错误按业务语义命名（NotFound / PermissionDenied），不强制 Error 后缀
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "N806"]
+"src/swiftapi/core/db/types.py" = ["N802"]  # 类型构造器按 SQLAlchemy 风格命名（ShortText/Money）
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pydantic.BaseModel".msg = "校验模型统一用 swiftapi.validation.StrictModel（见架构文档 §14.2）"
+"sqlalchemy.orm.DeclarativeBase".msg = "ORM 基类统一用 swiftapi.db.BaseModel / TenantScopedModel（见架构文档 §17.5）"
+"sqlalchemy.orm.declarative_base".msg = "同上，禁止自建 declarative base"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+show_error_codes = true
+files = ["src"]
+exclude = ["src/swiftapi/modules/_template"]
+
+[[tool.mypy.overrides]]
+module = ["prometheus_client.*", "structlog.*"]
+ignore_missing_imports = true
+
+[tool.importlinter]
+root_packages = ["swiftapi"]
+
+[[tool.importlinter.contracts]]
+name = "core / app / config 不得依赖业务模块"
+type = "forbidden"
+source_modules = ["swiftapi.core", "swiftapi.app", "swiftapi.config"]
+forbidden_modules = ["swiftapi.modules"]
+
+[[tool.importlinter.contracts]]
+name = "config 不得依赖 app / core"
+type = "forbidden"
+source_modules = ["swiftapi.config"]
+forbidden_modules = ["swiftapi.app", "swiftapi.core"]
