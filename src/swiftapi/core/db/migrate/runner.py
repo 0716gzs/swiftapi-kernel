@@ -48,7 +48,15 @@ class MigrationRunner:
         self.adapter = adapter
         self._history_qualified = adapter.qualify(HISTORY_NAMESPACE, HISTORY_TABLE)
 
+    async def ensure_namespaces(self, namespaces: set[str]) -> None:
+        async with self.database.engine.begin() as connection:
+            for namespace in sorted(namespaces):
+                statement = self.adapter.namespace_sql(namespace)
+                if statement:
+                    await connection.exec_driver_sql(statement)
+
     async def ensure_history(self) -> None:
+        await self.ensure_namespaces({HISTORY_NAMESPACE})
         sql = (
             f"CREATE TABLE IF NOT EXISTS {self._history_qualified} ("
             "revision VARCHAR(64) PRIMARY KEY, "
@@ -108,6 +116,7 @@ class MigrationRunner:
         return diff(live, revision.target, self.adapter)
 
     async def _execute(self, revision: Revision, statements: list[Statement]) -> None:
+        await self.ensure_namespaces({table.namespace for table in revision.target.tables.values()})
         async with self.database.engine.begin() as connection:
             for statement in statements:
                 await connection.exec_driver_sql(statement.sql)

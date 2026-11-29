@@ -10,6 +10,7 @@ import httpx
 import jwt as pyjwt
 import pytest
 from sqlalchemy import select
+from tests.conftest import database_url
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings
@@ -25,7 +26,7 @@ SECRET = "admin-test-secret-key-32-bytes-long"
 def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/admin.db"},
+        database={"url": database_url(tmp_path, "admin")},
         security={"jwt_algorithm": "HS256", "jwt_private_key": SECRET, "allow_insecure": True},
         admin={"enabled": True, "ip_allowlist": []},
         docs={"enabled": False},
@@ -37,6 +38,7 @@ def settings(tmp_path) -> Settings:
 async def app(settings: Settings):
     database = create_database(settings)
     async with database.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
         await connection.execute(
             User.__table__.insert().values(

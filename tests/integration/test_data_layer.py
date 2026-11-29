@@ -10,6 +10,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Mapped, mapped_column
+from tests.conftest import database_url
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings
@@ -46,7 +47,7 @@ class WidgetCRUD(CRUDBase[Widget]):
 def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/test.db"},
+        database={"url": database_url(tmp_path, "test")},
         observability={"log_level": "WARNING", "log_format": "console"},
         docs={"enabled": False},
         server={"request_timeout_s": 5.0},
@@ -57,6 +58,7 @@ def settings(tmp_path) -> Settings:
 async def database(settings: Settings) -> AsyncIterator[Database]:
     db = create_database(settings)
     async with db.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
     yield db
     await db.aclose()

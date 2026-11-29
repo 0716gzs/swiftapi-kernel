@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch bench clean
+.PHONY: help install dev run test cov lint fmt type check arch test-matrix bench clean
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -45,6 +45,11 @@ arch:
 	.venv/bin/lint-imports
 
 check: lint type arch test
+
+test-matrix:
+	@echo "== SQLite"; $(PY) -m pytest tests/integration -q
+	@echo "== PostgreSQL"; SWIFTAPI_TEST_DATABASE_URL=$(PG_URL) $(PY) -m pytest tests/integration -q
+	@echo "== MySQL"; SWIFTAPI_TEST_DATABASE_URL=$(MY_URL) $(PY) -m pytest tests/integration -q
 
 bench:
 	BASE_URL=$(BASE_URL) RPS=$(RPS) TOKEN=$(TOKEN) k6 run tests/perf/load.js

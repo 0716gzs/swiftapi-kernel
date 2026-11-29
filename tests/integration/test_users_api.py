@@ -8,6 +8,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from tests.conftest import database_url
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings
@@ -37,7 +38,7 @@ class _PrincipalMiddleware:
 def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/users.db"},
+        database={"url": database_url(tmp_path, "users")},
         tenant={"enabled": True, "resolver": ["header"], "default_slug": "acme"},
         observability={"log_level": "WARNING", "log_format": "console"},
         docs={"enabled": False},
@@ -48,6 +49,7 @@ def settings(tmp_path) -> Settings:
 async def app(settings: Settings):
     database = create_database(settings)
     async with database.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
     await database.aclose()
 

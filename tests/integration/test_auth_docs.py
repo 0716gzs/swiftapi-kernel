@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import jwt as pyjwt
 import pytest
+from tests.conftest import database_url
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings
@@ -22,7 +23,7 @@ SECRET = "test-secret-key-with-enough-length-32"
 def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/auth.db"},
+        database={"url": database_url(tmp_path, "auth")},
         tenant={"enabled": True, "resolver": ["jwt", "header"], "default_slug": "acme"},
         security={
             "jwt_algorithm": "HS256",
@@ -38,6 +39,7 @@ def settings(tmp_path) -> Settings:
 async def app(settings: Settings):
     database = create_database(settings)
     async with database.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
     await database.aclose()
 

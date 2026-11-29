@@ -87,6 +87,12 @@ class DialectAdapter(ABC):
         """迁移互斥锁；None 表示该方言没有可用的库级锁。"""
         return None
 
+    def namespace_sql(self, namespace: str) -> str | None:
+        """PG 需要 CREATE SCHEMA；MySQL/SQLite 用表前缀，返回 None。"""
+        if not namespace or not self.has(Capability.SCHEMA):
+            return None
+        return f"CREATE SCHEMA IF NOT EXISTS {self.quote(namespace)}"
+
     @abstractmethod
     def create_index_sql(
         self, *, name: str, qualified_table: str, columns: list[str], unique: bool, where: str | None

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from tests.conftest import database_url
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.engine import Database, create_database
@@ -24,7 +25,7 @@ from swiftapi.db import BaseModel
 def settings(tmp_path: Path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/outbox.db"},
+        database={"url": database_url(tmp_path, "outbox")},
         observability={"log_level": "WARNING", "log_format": "console"},
         docs={"enabled": False},
     )
@@ -34,6 +35,7 @@ def settings(tmp_path: Path) -> Settings:
 async def database(settings: Settings) -> AsyncIterator[Database]:
     db = create_database(settings)
     async with db.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
         await connection.run_sync(BaseModel.metadata.create_all)
     yield db
     await db.aclose()
@@ -96,7 +98,7 @@ async def test_relay_backs_off_on_failure(database: Database) -> None:
 
     bus.subscribe("user.created", broken)
     relay = OutboxRelay(database.session_factory, bus, base_delay_s=60)
-    result = await relay.run_once()
+    result = await relay.run_once(now=datetime.now(UTC) + timedelta(seconds=5))
 
     assert result.failed == 1
     rows = await _outbox_rows(database)
@@ -122,7 +124,8 @@ async def test_relay_dead_letter(database: Database) -> None:
 
     bus.subscribe("user.created", broken)
     relay = OutboxRelay(database.session_factory, bus, max_attempts=1, base_delay_s=0)
-    result = await relay.run_once()
+    # 显式推进时钟：MySQL DATETIME 只有秒级精度，避免边界抖动
+    result = await relay.run_once(now=datetime.now(UTC) + timedelta(seconds=5))
     assert result.dead == 1
     rows = await _outbox_rows(database)
     assert rows[0].status == "dead"

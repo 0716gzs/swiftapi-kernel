@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Numeric, String, Text, Uuid
-from sqlalchemy.types import TypeEngine
+from sqlalchemy.engine import Dialect
+from sqlalchemy.types import TypeDecorator, TypeEngine
 
 # 主键统一 UUIDv7（应用侧生成，时间有序），SQLAlchemy 的 Uuid 会按方言选原生/二进制/字符串
 UUIDType: TypeEngine[Any] = Uuid(as_uuid=True)
@@ -19,8 +21,31 @@ UUIDType: TypeEngine[Any] = Uuid(as_uuid=True)
 # JSON：PG 上是 jsonb，MySQL 是 json，SQLite 落到 TEXT
 JSONType: TypeEngine[Any] = JSON()
 
-# 带时区的时间：统一以 UTC 写入
-TZDateTime: TypeEngine[Any] = DateTime(timezone=True)
+class UTCDateTime(TypeDecorator[datetime]):
+    """统一 UTC：写入时归一化，读出时补回 tzinfo。
+
+    MySQL/SQLite 的 DATETIME 不保存时区，直接写 aware 值会被驱动按本地时间落库，
+    导致 `next_retry_at <= now` 这类比较偏移 8 小时（真实踩过的坑）。
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        normalized = value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+        # PG 有 timestamptz；MySQL/SQLite 只是 DATETIME，落库前去掉 tzinfo
+        return normalized if dialect.name == "postgresql" else normalized.replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
+
+
+# 带时区的时间：统一以 UTC 写入（方言差异由 TypeDecorator 抹平）
+TZDateTime: TypeEngine[Any] = UTCDateTime()
 
 BigIntType: TypeEngine[Any] = BigInteger()
 BoolType: TypeEngine[Any] = Boolean()

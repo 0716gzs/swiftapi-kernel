@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.orm import Mapped, mapped_column
+from tests.conftest import database_url
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.dialects import get_adapter
@@ -36,7 +37,7 @@ class Account(BaseModel):
 def settings(tmp_path: Path) -> Settings:
     return Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/mig.db"},
+        database={"url": database_url(tmp_path, "mig")},
         observability={"log_level": "WARNING", "log_format": "console"},
         docs={"enabled": False},
     )
@@ -45,52 +46,73 @@ def settings(tmp_path: Path) -> Settings:
 @pytest.fixture()
 async def database(settings: Settings) -> AsyncIterator[Database]:
     db = create_database(settings)
+    adapter = get_adapter(settings.database.dialect)
+    async with db.engine.begin() as connection:
+        await connection.run_sync(BaseModel.metadata.drop_all)
+        for namespace in ("billing", "platform"):
+            statement = adapter.namespace_sql(namespace)
+            if statement:
+                await connection.exec_driver_sql(statement)
+        for namespace, table in (("billing", "account"), ("platform", "schema_migrations")):
+            await connection.exec_driver_sql(
+                f"DROP TABLE IF EXISTS {adapter.qualify(namespace, table)}"
+            )
     yield db
     await db.aclose()
 
 
-def _snapshot():
+def _snapshot(settings: Settings):
     """只取本测试用到的表：全量 metadata 会被其它测试模块的模型污染。"""
-    full = introspect(BaseModel.metadata, get_adapter("sqlite"))
+    full = introspect(BaseModel.metadata, get_adapter(settings.database.dialect))
     return SchemaSnapshot(tables={"billing.account": full.tables["billing.account"]})
 
 
-async def _tables(db: Database) -> set[str]:
+async def _has_account(db: Database, settings: Settings) -> bool:
+    """方言无关：PG 在 schema 里，MySQL/SQLite 用表前缀。"""
+    from sqlalchemy import inspect
+
+    adapter = get_adapter(settings.database.dialect)
+    physical, schema_name = adapter.physical_location("billing", "account")
+
+    def _check(connection):
+        return inspect(connection).has_table(physical, schema=schema_name)
+
     async with db.engine.connect() as connection:
-        result = await connection.exec_driver_sql(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
-        return {row[0] for row in result.fetchall()}
+        return bool(await connection.run_sync(_check))
 
 
 async def test_revision_then_upgrade_creates_table(
-    tmp_path: Path, database: Database
+    tmp_path: Path, database: Database, settings: Settings
 ) -> None:
     directory = tmp_path / "migrations"
-    write_revision(directory, message="create account", previous=None, target=_snapshot())
+    write_revision(directory, message="create account", previous=None, target=_snapshot(settings))
 
-    runner = MigrationRunner(database, get_adapter("sqlite"))
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
     statements = await runner.upgrade(load_chain(directory))
 
     assert statements, "首次迁移必须产出 DDL"
-    assert "billing__account" in await _tables(database)
+    assert await _has_account(database, settings)
     assert [item.revision for item in await runner.applied()]
 
 
-async def test_second_upgrade_is_noop(tmp_path: Path, database: Database) -> None:
+async def test_second_upgrade_is_noop(
+    tmp_path: Path, database: Database, settings: Settings
+) -> None:
     directory = tmp_path / "migrations"
-    write_revision(directory, message="create account", previous=None, target=_snapshot())
-    runner = MigrationRunner(database, get_adapter("sqlite"))
+    write_revision(directory, message="create account", previous=None, target=_snapshot(settings))
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
     await runner.upgrade(load_chain(directory))
 
     assert await runner.upgrade(load_chain(directory)) == []
 
 
-async def test_add_column_via_new_revision(tmp_path: Path, database: Database) -> None:
+async def test_add_column_via_new_revision(
+    tmp_path: Path, database: Database, settings: Settings
+) -> None:
     directory = tmp_path / "migrations"
-    base = _snapshot()
+    base = _snapshot(settings)
     write_revision(directory, message="v1", previous=None, target=base)
-    runner = MigrationRunner(database, get_adapter("sqlite"))
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
     await runner.upgrade(load_chain(directory))
 
     table = base.tables["billing.account"]
@@ -103,10 +125,12 @@ async def test_add_column_via_new_revision(tmp_path: Path, database: Database) -
     assert any("nickname" in statement.sql for statement in statements)
 
 
-async def test_checksum_mismatch_detected(tmp_path: Path, database: Database) -> None:
+async def test_checksum_mismatch_detected(
+    tmp_path: Path, database: Database, settings: Settings
+) -> None:
     directory = tmp_path / "migrations"
-    write_revision(directory, message="v1", previous=None, target=_snapshot())
-    runner = MigrationRunner(database, get_adapter("sqlite"))
+    write_revision(directory, message="v1", previous=None, target=_snapshot(settings))
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
     await runner.upgrade(load_chain(directory))
 
     file = next(directory.glob("*.py"))
@@ -115,11 +139,13 @@ async def test_checksum_mismatch_detected(tmp_path: Path, database: Database) ->
         await runner.upgrade(load_chain(directory))
 
 
-async def test_destructive_requires_flag(tmp_path: Path, database: Database) -> None:
+async def test_destructive_requires_flag(
+    tmp_path: Path, database: Database, settings: Settings
+) -> None:
     directory = tmp_path / "migrations"
-    base = _snapshot()
+    base = _snapshot(settings)
     write_revision(directory, message="v1", previous=None, target=base)
-    runner = MigrationRunner(database, get_adapter("sqlite"))
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
     await runner.upgrade(load_chain(directory))
 
     table = base.tables["billing.account"]
@@ -127,7 +153,15 @@ async def test_destructive_requires_flag(tmp_path: Path, database: Database) -> 
     target = dataclasses.replace(base, tables={"billing.account": trimmed})
     write_revision(directory, message="drop email", previous=None, target=target)
 
-    with pytest.raises(MigrationUnsupported):
-        await runner.upgrade(load_chain(directory), allow_destructive=True)
-    with pytest.raises((MigrationDestructive, MigrationUnsupported)):
-        await runner.upgrade(load_chain(directory))
+    if settings.database.dialect == "sqlite":
+        # SQLite 不支持 DROP COLUMN：diff 阶段就显式失败（先于破坏性检查）
+        with pytest.raises(MigrationUnsupported):
+            await runner.upgrade(load_chain(directory))
+        with pytest.raises(MigrationUnsupported):
+            await runner.upgrade(load_chain(directory), allow_destructive=True)
+    else:
+        # PG/MySQL：默认拒绝，显式放行后才执行
+        with pytest.raises(MigrationDestructive):
+            await runner.upgrade(load_chain(directory))
+        statements = await runner.upgrade(load_chain(directory), allow_destructive=True)
+        assert any("DROP COLUMN" in statement.sql for statement in statements)

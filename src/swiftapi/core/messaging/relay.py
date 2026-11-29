@@ -41,6 +41,7 @@ class OutboxRelay:
 
     async def run_once(self, *, now: datetime | None = None) -> RelayResult:
         moment = now or datetime.now(UTC)
+        compare_at = moment  # 时区归一化由 UTCDateTime 负责
         published = failed = dead = 0
 
         async with self.session_factory() as session:
@@ -49,7 +50,7 @@ class OutboxRelay:
                     select(OutboxMessage)
                     .where(
                         OutboxMessage.status == PENDING,
-                        OutboxMessage.next_retry_at <= moment,
+                        OutboxMessage.next_retry_at <= compare_at,
                     )
                     .order_by(OutboxMessage.created_at, OutboxMessage.id)
                     .limit(self.batch_size)

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func
@@ -19,10 +19,18 @@ class TimestampMixin:
     """创建/更新时间：由数据库生成，避免应用时钟漂移导致排序错乱。"""
 
     created_at: Mapped[datetime] = mapped_column(
-        TZDateTime, nullable=False, server_default=func.now(), index=True
+        TZDateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+        index=True,
     )
     updated_at: Mapped[datetime] = mapped_column(
-        TZDateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+        TZDateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+        onupdate=lambda: datetime.now(UTC),
     )
 
 

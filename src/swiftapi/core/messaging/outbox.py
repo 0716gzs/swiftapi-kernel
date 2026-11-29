@@ -30,7 +30,10 @@ class OutboxMessage(BaseModel):
     status: Mapped[str] = mapped_column(ShortText(16), default=PENDING, index=True)
     attempts: Mapped[int] = mapped_column(default=0)
     next_retry_at: Mapped[datetime] = mapped_column(
-        TZDateTime, default=lambda: datetime.now(UTC), index=True
+        TZDateTime,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         TZDateTime, server_default=func.now(), nullable=False
