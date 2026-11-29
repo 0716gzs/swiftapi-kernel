@@ -58,6 +58,9 @@ def build_lifespan(
             if not idle:
                 logger.warning("shutdown.forced", active=app.active_requests, timeout_s=timeout)
             health.invalidate()
+            cache = getattr(app.state, "cache", None)
+            if cache is not None:
+                await cache.close()
             await container.aclose()
             logger.info(
                 "app.stopped",

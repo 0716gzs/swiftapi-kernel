@@ -86,13 +86,13 @@ def test_plain_model_rejects_tenant_id() -> None:
 
 
 def test_audit_style_model_can_opt_in() -> None:
-    class AdminAudit(BaseModel):
-        __tablename__ = "admin_audit"
+    class LegacyAudit(BaseModel):
+        __tablename__ = "legacy_audit"
         __allow_tenant_column__ = True
 
         id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True)
         tenant_id: Mapped[UUID | None] = mapped_column(UUIDType, nullable=True)
 
-    columns = {column.name for column in AdminAudit.__table__.columns}
+    columns = {column.name for column in LegacyAudit.__table__.columns}
     assert "tenant_id" in columns
-    assert AdminAudit.__tenant_scoped__ is False
+    assert LegacyAudit.__tenant_scoped__ is False

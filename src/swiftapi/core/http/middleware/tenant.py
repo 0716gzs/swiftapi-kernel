@@ -23,6 +23,17 @@ class TenantMiddleware:
         self.settings = settings
         self.resolver = resolver
 
+    def _public_paths(self) -> frozenset[str]:
+        return frozenset(
+            {
+                "/livez",
+                "/readyz",
+                "/metrics",
+                "/openapi.json",
+                self.settings.docs.path,
+            }
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not self.settings.tenant.enabled:
             await self.app(scope, receive, send)
@@ -31,6 +42,14 @@ class TenantMiddleware:
         request = Request(scope, receive)
         context = self.resolver.resolve(request)
         if context is None:
+            # 公开端点（探针/契约/文档）不要求租户
+            if request.path in self._public_paths():
+                await self.app(scope, receive, send)
+                return
+            # 未认证请求交给权限依赖决定（401 优先于 400）
+            if request.state.get("principal") is None:
+                await self.app(scope, receive, send)
+                return
             if self.settings.tenant.require_resolved:
                 response = problem_response(
                     ErrorCode.TENANT_REQUIRED,

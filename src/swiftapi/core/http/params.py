@@ -169,7 +169,8 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
             else:
                 kind = "query"
 
-        required = marker.required if marker else default is inspect.Parameter.empty
+        # 标记无默认值、但 Python 形参有默认值时，视为可选（依形参默认值）
+        required = marker.required and default is inspect.Parameter.empty if marker else default is inspect.Parameter.empty
         default_value = None if (marker and marker.required) or default is inspect.Parameter.empty else (
             marker.default if marker and marker.default is not _UNSET else default
         )

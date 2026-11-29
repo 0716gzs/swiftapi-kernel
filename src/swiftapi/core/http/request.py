@@ -79,6 +79,12 @@ class Request:
             self._body = b"".join(chunks)
         return self._body
 
+    async def form(self) -> dict[str, str]:
+        """解析 `application/x-www-form-urlencoded`（管理后台表单用）。"""
+        raw = await self.body()
+        parsed = parse_qsl(raw.decode("utf-8"), keep_blank_values=True)
+        return {key: value for key, value in parsed}
+
     async def json(self) -> Any:
         raw = await self.body()
         if not raw:

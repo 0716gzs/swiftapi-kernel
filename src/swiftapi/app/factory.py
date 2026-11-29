@@ -11,19 +11,26 @@ import sys
 from swiftapi.app.lifespan import build_lifespan
 from swiftapi.app.routers import build_system_router
 from swiftapi.config.settings import Settings, SettingsError, load_settings
+from swiftapi.core.admin.registry import AdminModel, AdminRegistry
+from swiftapi.core.admin.views import build_admin_router
+from swiftapi.core.cache.factory import create_cache
 from swiftapi.core.container import Container, Provider, RequestScope, Scope
 from swiftapi.core.db.engine import Database, create_database, ping
 from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.db.unit_of_work import UnitOfWork
+from swiftapi.core.docs.router import build_docs_router
 from swiftapi.core.errors.handlers import register_exception_handlers
 from swiftapi.core.http import App
 from swiftapi.core.http.middleware import install_default_middlewares
 from swiftapi.core.observability import metrics
 from swiftapi.core.observability.logging import configure_logging
+from swiftapi.core.security.jwt import JwtVerifier
 from swiftapi.core.tenant.catalog import StaticTenantCatalog
 from swiftapi.core.tenant.isolation import install_tenant_isolation
 from swiftapi.core.tenant.resolver import TenantResolverService
 from swiftapi.modules.users import router as users_router
+from swiftapi.modules.users.model.user import User
+from swiftapi.modules.users.schema.user import UserUpdate
 from swiftapi.version import __version__
 
 
@@ -87,6 +94,14 @@ def build_app(settings: Settings) -> App:
     app.state.container = container
     app.state.health = health
 
+    cache = create_cache(settings)
+    app.state.cache = cache
+    container.register_value("cache", cache)
+
+    verifier = None
+    if settings.security.jwt_public_key is not None or settings.security.jwt_private_key is not None:
+        verifier = JwtVerifier(settings)
+
     catalog = StaticTenantCatalog(strategy=settings.tenant.strategy)
     catalog.register(settings.tenant.default_slug)
     app.state.tenant_catalog = catalog
@@ -97,11 +112,28 @@ def build_app(settings: Settings) -> App:
         tenant_resolver=TenantResolverService(settings, catalog)
         if settings.tenant.enabled
         else None,
+        auth_verifier=verifier,
     )
     install_tenant_isolation()
     register_exception_handlers(app)
     app.include_router(build_system_router(settings, health))
     app.include_router(users_router, prefix="/api/v1")
+    if settings.docs.enabled:
+        app.include_router(build_docs_router(settings.docs, app.openapi))
+
+    if settings.admin.enabled:
+        registry = AdminRegistry()
+        registry.register(
+            AdminModel(
+                slug="users",
+                model=User,
+                form_schema=UserUpdate,
+                list_fields=("id", "email", "display_name", "status"),
+                search_field="email",
+            )
+        )
+        app.state.admin_registry = registry
+        app.include_router(build_admin_router(settings, registry))
     return app
 
 

@@ -15,6 +15,7 @@ from swiftapi.config.environments import is_production
 from swiftapi.config.settings import Settings
 from swiftapi.core.http.cors import CORSMiddleware
 from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
+from swiftapi.core.http.middleware.auth import AuthMiddleware
 from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
 from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
 from swiftapi.core.http.middleware.security_headers import SecurityHeadersMiddleware
@@ -26,6 +27,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 __all__ = [
     "AccessLogMiddleware",
+    "AuthMiddleware",
     "BodyLimitMiddleware",
     "CORSMiddleware",
     "RequestIDMiddleware",
@@ -41,6 +43,7 @@ def install_default_middlewares(
     settings: Settings,
     *,
     tenant_resolver: object | None = None,
+    auth_verifier: object | None = None,
 ) -> None:
     app.add_middleware(AccessLogMiddleware, enabled=settings.server.access_log)
     app.add_middleware(TimingMiddleware)
@@ -56,4 +59,6 @@ def install_default_middlewares(
         app.add_middleware(
             TenantMiddleware, settings=settings, resolver=tenant_resolver
         )
+    if auth_verifier is not None:
+        app.add_middleware(AuthMiddleware, verifier=auth_verifier)
     app.add_middleware(RequestIDMiddleware)

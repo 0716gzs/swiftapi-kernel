@@ -23,6 +23,7 @@ dependencies = [
   "orjson>=3.10",
   "sqlalchemy[asyncio]>=2.0.36",
   "prometheus-client>=0.21",
+  "pyjwt[crypto]>=2.9",
   "typer>=0.15",
   "rich>=13.9",
 ]
@@ -32,6 +33,7 @@ server = ["uvicorn[standard]>=0.32"]
 sqlite = ["aiosqlite>=0.20"]
 postgres = ["asyncpg>=0.30"]
 mysql = ["asyncmy>=0.2"]
+cache = ["redis>=5.0"]
 dev = [
   "uvicorn[standard]>=0.32",
   "aiosqlite>=0.20",
@@ -89,6 +91,7 @@ max-complexity = 12
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "N806"]
 "src/swiftapi/core/db/types.py" = ["N802"]  # 类型构造器按 SQLAlchemy 风格命名（ShortText/Money）
+"src/swiftapi/core/admin/views.py" = ["C901"]  # 路由声明集中，复杂度来自分支守卫而非逻辑
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "fastapi".msg = "本项目自研 ASGI 内核，禁止引入 Web 框架（架构文档 §6.1）"
@@ -108,7 +111,7 @@ files = ["src"]
 exclude = ["src/swiftapi/modules/_template"]
 
 [[tool.mypy.overrides]]
-module = ["prometheus_client.*", "structlog.*"]
+module = ["prometheus_client.*", "structlog.*", "redis.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]
