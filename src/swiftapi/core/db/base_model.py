@@ -69,6 +69,10 @@ class BaseModel(DeclarativeBase):
                     "请显式设置 __allow_tenant_column__ = True"
                 )
         super().__init_subclass__(**kwargs)
+        # 命名空间写进 Table.info：迁移引擎按它决定 schema / 表前缀（§16.6）
+        table = cls.__dict__.get("__table__")
+        if table is not None:
+            table.info["module_schema"] = str(cls.__module_schema__)
 
     @classmethod
     def namespace(cls) -> str:

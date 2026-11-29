@@ -13,7 +13,7 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
-| **P2 数据层** | 引擎/会话/UoW/CRUD 基类 ✅；方言适配器、迁移引擎 ⬜ | 🚧 进行中 |
+| **P2 数据层** | 引擎/UoW/CRUD ✅；方言适配器 ✅；迁移引擎 ✅；多租户 resolver ⬜ | 🚧 进行中 |
 | P3 契约层 | StrictModel、分页、users 模块、OpenAPI 定制 | ⬜ 待开始 |
 | P4 韧性 | 重试/熔断/限流/幂等/Outbox、缓存与消息后端（超时与停机已实现） | ⬜ 待开始 |
 | P5 运维面 | 文档页（重写 Swagger UI）、管理后台 | ⬜ 待开始 |
@@ -195,7 +195,31 @@ async def rename(uow: UnitOfWork, user_id: UUID, name: str) -> None:
 - **软删自动过滤**：`deleted_at IS NULL`，`include_deleted=True` 才看得到；
 - **过滤/排序白名单**：未知字段 `ValueError`，避免任意列扫描。
 
-### 8. 双基类模型层（`swiftapi.db`）
+### 8. 迁移引擎（`swiftapi db`）
+
+模型是唯一真相，迁移文件只存**目标结构快照**，执行时按当前库 diff 生成 DDL——同一份迁移可在三种方言上跑。
+
+```bash
+swiftapi db revision --models myproject.models -m "create order"
+swiftapi db upgrade --dir migrations --dry-run    # 先看 SQL
+swiftapi db upgrade --dir migrations
+swiftapi db history
+```
+
+```sql
+[OK] CREATE TABLE "sales__order" (
+  "id" CHAR(32),
+  "code" VARCHAR(32) NOT NULL,
+  PRIMARY KEY ("id")
+)
+```
+
+- **幂等**：第二次 `upgrade` 输出 0 条语句；
+- **防篡改**：已应用迁移文件被改 → checksum 不符，拒绝执行；
+- **破坏性拦截**：删列/删表默认拒绝，需 `--allow-destructive`；
+- **方言差异**：命名空间映射（PG schema / MySQL、SQLite 前缀）、类型按方言编译。
+
+### 9. 双基类模型层（`swiftapi.db`）
 
 ```python
 from swiftapi.db import BaseModel, TenantScopedModel
