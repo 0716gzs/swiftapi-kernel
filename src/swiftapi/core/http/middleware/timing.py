@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import time
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
+from swiftapi.core.http.types import ASGIApp, Message, Receive, Scope, Send
 from swiftapi.core.observability import metrics
 
 _STATE_KEY = "swiftapi_timing"

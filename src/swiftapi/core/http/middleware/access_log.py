@@ -9,7 +9,8 @@ from __future__ import annotations
 import time
 
 import structlog
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from swiftapi.core.http.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = structlog.get_logger("swiftapi.access")
 

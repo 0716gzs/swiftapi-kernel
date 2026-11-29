@@ -1,45 +1,28 @@
 """异常 → `application/problem+json` 的唯一出口。
 
 约定：
-- 所有响应体都是 RFC 9457 结构；
+- 所有错误响应都是 RFC 9457 结构，且都带 `trace_id`；
 - 500 绝不回显堆栈 / SQL / 主机名；
 - 422 只回显字段路径与原因，**不回显原始输入值**。
 """
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Final
 
 import structlog
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from swiftapi.core.errors.base import AppError
 from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.errors.problem import FieldError, build_problem
+from swiftapi.core.errors.validation import RequestValidationError
+from swiftapi.core.http.request import Request
+from swiftapi.core.http.responses import JSONResponse, Response
 from swiftapi.core.observability.context import current
 
 logger = structlog.get_logger(__name__)
 
 PROBLEM_MEDIA_TYPE: Final[str] = "application/problem+json"
-
-_STATUS_TO_CODE: Final[dict[int, ErrorCode]] = {
-    400: ErrorCode.VALIDATION_ERROR,
-    401: ErrorCode.UNAUTHENTICATED,
-    403: ErrorCode.PERMISSION_DENIED,
-    404: ErrorCode.NOT_FOUND,
-    405: ErrorCode.METHOD_NOT_ALLOWED,
-    409: ErrorCode.CONFLICT,
-    413: ErrorCode.PAYLOAD_TOO_LARGE,
-    415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
-    422: ErrorCode.VALIDATION_ERROR,
-    429: ErrorCode.RATE_LIMITED,
-    501: ErrorCode.NOT_IMPLEMENTED,
-    503: ErrorCode.DEPENDENCY_UNAVAILABLE,
-    504: ErrorCode.TIMEOUT,
-}
 
 
 def problem_response(
@@ -61,79 +44,53 @@ def problem_response(
         status=status,
     )
     return JSONResponse(
-        status_code=payload["status"],
-        content=payload,
-        media_type=PROBLEM_MEDIA_TYPE,
+        payload,
+        status_code=int(payload["status"]),
         headers=headers,
+        media_type=PROBLEM_MEDIA_TYPE,
     )
 
 
-async def _app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+async def app_error_handler(request: Request, exc: BaseException) -> Response:
+    assert isinstance(exc, AppError)
     ctx = current()
     if exc.status >= 500:
         logger.error(
             "app.error",
             code=str(exc.code),
             detail=exc.detail,
-            path=request.url.path,
+            path=request.path,
             trace_id=ctx.trace_id if ctx else None,
             exc_info=exc,
         )
     else:
-        logger.info("app.rejected", code=str(exc.code), path=request.url.path)
+        logger.info("app.rejected", code=str(exc.code), path=request.path)
     detail = exc.detail if exc.expose else "An unexpected error occurred"
     return problem_response(
         exc.code,
         detail=detail,
         headers=exc.headers or None,
-        instance=request.url.path,
+        instance=request.path,
         status=exc.status,
     )
 
 
-async def _validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    field_errors = [
-        FieldError(
-            loc=list(err.get("loc", ())),
-            msg=str(err.get("msg", "invalid value")),
-            type=str(err.get("type", "value_error")),
-        )
-        for err in exc.errors()
-    ]
-    logger.info(
-        "request.invalid",
-        path=request.url.path,
-        fields=len(field_errors),
-    )
+async def validation_handler(request: Request, exc: BaseException) -> Response:
+    assert isinstance(exc, RequestValidationError)
+    logger.info("request.invalid", path=request.path, fields=len(exc.errors))
     return problem_response(
         ErrorCode.VALIDATION_ERROR,
-        detail=f"{len(field_errors)} field(s) failed validation",
-        errors=field_errors,
-        instance=request.url.path,
+        detail=f"{len(exc.errors)} field(s) failed validation",
+        errors=exc.errors,
+        instance=request.path,
     )
 
 
-async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    code = _STATUS_TO_CODE.get(exc.status_code, ErrorCode.INTERNAL_ERROR)
-    detail = exc.detail if isinstance(exc.detail, str) else None
-    headers = dict(exc.headers or {})
-    if exc.status_code == 405:
-        headers.setdefault("Allow", "")
-    response = problem_response(
-        code,
-        detail=detail,
-        status=exc.status_code,
-        headers=headers,
-        instance=request.url.path,
-    )
-    return response
-
-
-async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+async def unhandled_handler(request: Request, exc: BaseException) -> Response:
     ctx = current()
     logger.error(
         "request.unhandled",
-        path=request.url.path,
+        path=request.path,
         method=request.method,
         trace_id=ctx.trace_id if ctx else None,
         exc_info=exc,
@@ -141,17 +98,13 @@ async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
     return problem_response(
         ErrorCode.INTERNAL_ERROR,
         detail="An unexpected error occurred",
-        instance=request.url.path,
+        instance=request.path,
     )
 
 
-def register_exception_handlers(app: FastAPI) -> None:
-    # FastAPI 的 add_exception_handler 在类型上要求 (Request, Exception) -> Response
-    app.add_exception_handler(AppError, _app_error_handler)  # type: ignore[arg-type]
-    app.add_exception_handler(RequestValidationError, _validation_handler)  # type: ignore[arg-type]
-    app.add_exception_handler(StarletteHTTPException, _http_exception_handler)  # type: ignore[arg-type]
-    app.add_exception_handler(Exception, _unhandled_handler)
-
-
-def _unused(_: Any) -> None:  # pragma: no cover - 保留类型导入
-    return None
+def register_exception_handlers(app: object) -> None:
+    """注册顺序即匹配顺序：越具体的类型越靠前，Exception 兜底最后。"""
+    add_handler = app.add_exception_handler
+    add_handler(RequestValidationError, validation_handler)
+    add_handler(AppError, app_error_handler)
+    add_handler(Exception, unhandled_handler)

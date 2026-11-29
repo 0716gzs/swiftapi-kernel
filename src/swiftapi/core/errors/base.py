@@ -59,6 +59,14 @@ class NotFound(AppError):
     default_code = ErrorCode.NOT_FOUND
 
 
+class MethodNotAllowed(AppError):
+    default_code = ErrorCode.METHOD_NOT_ALLOWED
+
+    def __init__(self, allowed: list[str] | None = None, detail: str | None = None) -> None:
+        headers = {"Allow": ", ".join(allowed or [])} if allowed else None
+        super().__init__(detail, headers=headers)
+
+
 class Conflict(AppError):
     default_code = ErrorCode.CONFLICT
 

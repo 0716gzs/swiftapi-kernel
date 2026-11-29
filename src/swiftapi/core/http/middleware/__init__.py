@@ -9,7 +9,7 @@ access_log → timing → body_limit → security_headers → request_id
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from typing import TYPE_CHECKING
 
 from swiftapi.config.environments import is_production
 from swiftapi.config.settings import Settings
@@ -18,6 +18,9 @@ from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
 from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
 from swiftapi.core.http.middleware.security_headers import SecurityHeadersMiddleware
 from swiftapi.core.http.middleware.timing import TimingMiddleware
+
+if TYPE_CHECKING:  # pragma: no cover
+    from swiftapi.core.http.app import App
 
 __all__ = [
     "AccessLogMiddleware",
@@ -29,7 +32,7 @@ __all__ = [
 ]
 
 
-def install_default_middlewares(app: FastAPI, settings: Settings) -> None:
+def install_default_middlewares(app: App, settings: Settings) -> None:
     app.add_middleware(AccessLogMiddleware, enabled=settings.server.access_log)
     app.add_middleware(TimingMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.server.max_request_body_bytes)

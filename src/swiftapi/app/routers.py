@@ -5,17 +5,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
-from fastapi.responses import JSONResponse
-
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.health import HealthRegistry
+from swiftapi.core.http import JSONResponse, Response, Router
 from swiftapi.core.observability import metrics
 from swiftapi.version import __version__
 
 
-def build_system_router(settings: Settings, health: HealthRegistry) -> APIRouter:
-    router = APIRouter(tags=["system"])
+def build_system_router(settings: Settings, health: HealthRegistry) -> Router:
+    router = Router(tags=("system",))
 
     @router.get("/livez", include_in_schema=False)
     async def livez() -> dict[str, str]:
@@ -50,9 +48,11 @@ def build_system_router(settings: Settings, health: HealthRegistry) -> APIRouter
             "env": settings.app.env.value,
         }
 
-    @router.get(settings.observability.metrics_path, include_in_schema=False)
-    async def prometheus_metrics() -> Response:
-        body, content_type = metrics.render_metrics()
-        return Response(content=body, media_type=content_type)
+    if settings.observability.metrics_enabled:
+
+        @router.get(settings.observability.metrics_path, include_in_schema=False)
+        async def prometheus_metrics() -> Response:
+            body, content_type = metrics.render_metrics()
+            return Response(body, media_type=content_type)
 
     return router

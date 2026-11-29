@@ -1,0 +1,127 @@
+"""OpenAPI 3.1 生成：路由 + Pydantic 模型 → 契约文档。
+
+为什么自研：契约要由我们决定（多租户头、错误码、`x-` 扩展、problem+json），
+而不是在框架产物上打补丁。
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, TypeAdapter
+
+from swiftapi.core.errors.problem import ProblemDetail
+from swiftapi.core.http.routing import Route
+
+if TYPE_CHECKING:  # pragma: no cover
+    from swiftapi.core.http.app import App
+
+_REF = "#/components/schemas/{model}"
+
+
+def _register_schema(model: type[BaseModel], components: dict[str, Any]) -> dict[str, str]:
+    schema = model.model_json_schema(ref_template=_REF)
+    defs = schema.pop("$defs", {})
+    components["schemas"].update(defs)
+    components["schemas"][model.__name__] = schema
+    return {"$ref": _REF.format(model=model.__name__)}
+
+
+def _field_schema(annotation: Any, components: dict[str, Any]) -> dict[str, Any]:
+    if inspect.isclass(annotation) and issubclass(annotation, BaseModel):
+        return _register_schema(annotation, components)
+    try:
+        adapter: TypeAdapter[Any] = TypeAdapter(annotation)
+        return adapter.json_schema(ref_template=_REF)
+    except Exception:  # 无法建模的注解退化为宽松对象
+        return {}
+
+
+def _parameters(route: Route, components: dict[str, Any]) -> list[dict[str, Any]]:
+    parameters: list[dict[str, Any]] = []
+    for binding in route.plan:
+        if binding.kind not in {"path", "query", "header"}:
+            continue
+        parameter: dict[str, Any] = {
+            "name": binding.alias,
+            "in": binding.kind,
+            "required": True if binding.kind == "path" else binding.required,
+            "schema": _field_schema(binding.annotation, components),
+        }
+        if binding.default is not None:
+            parameter["schema"] = {**parameter["schema"], "default": binding.default}
+        parameters.append(parameter)
+    return parameters
+
+
+def _request_body(route: Route, components: dict[str, Any]) -> dict[str, Any] | None:
+    for binding in route.plan:
+        if binding.kind != "body":
+            continue
+        return {
+            "required": True,
+            "content": {"application/json": {"schema": _field_schema(binding.annotation, components)}},
+        }
+    return None
+
+
+def _problem_response(components: dict[str, Any], description: str) -> dict[str, Any]:
+    return {
+        "description": description,
+        "content": {"application/problem+json": {"schema": _register_schema(ProblemDetail, components)}},
+    }
+
+
+def _operation(route: Route, components: dict[str, Any]) -> dict[str, Any]:
+    operation: dict[str, Any] = {
+        "operationId": route.name,
+        "summary": route.summary or route.name,
+        "responses": {
+            str(route.status_code): {
+                "description": "Successful Response",
+                "content": {
+                    "application/json": {
+                        "schema": _field_schema(
+                            route.response_model if route.response_model else Any,
+                            components,
+                        )
+                    }
+                },
+            },
+            "422": _problem_response(components, "Request validation failed"),
+            "500": _problem_response(components, "Internal server error"),
+        },
+    }
+    if route.description:
+        operation["description"] = route.description
+    if route.tags:
+        operation["tags"] = list(route.tags)
+    parameters = _parameters(route, components)
+    if parameters:
+        operation["parameters"] = parameters
+    body = _request_body(route, components)
+    if body is not None:
+        operation["requestBody"] = body
+    return operation
+
+
+def build_openapi(app: App) -> dict[str, Any]:
+    components: dict[str, Any] = {"schemas": {}}
+    paths: dict[str, dict[str, Any]] = {}
+    for route in app.router.routes:
+        if not route.include_in_schema:
+            continue
+        entry = paths.setdefault(route.path, {})
+        for method in sorted(route.methods):
+            entry[method.lower()] = _operation(route, components)
+    return {
+        "openapi": "3.1.0",
+        "info": {
+            "title": app.title,
+            "version": app.version,
+            "description": app.description,
+        },
+        "paths": paths,
+        "components": components,
+    }

@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import FastAPI
 
 from swiftapi.app.factory import build_app, create_app
 from swiftapi.config.settings import Settings
+from swiftapi.core.http import App
 
 
 async def test_lifespan_seals_container(settings: Settings) -> None:
     app = build_app(settings)
     assert app.state.ready is False
 
-    async with app.router.lifespan_context(app):  # type: ignore[attr-defined]
+    async with app.lifespan_context:  # type: ignore[union-attr]
         assert app.state.ready is True
         assert "settings" in app.state.container
 
@@ -29,7 +29,7 @@ def test_create_app_exits_on_invalid_settings(monkeypatch: pytest.MonkeyPatch) -
 
 def test_build_app_never_debug(settings: Settings) -> None:
     app = build_app(settings)
-    assert isinstance(app, FastAPI)
+    assert isinstance(app, App)
     assert app.debug is False
     # 官方 UI 关闭，契约仍然可用
     assert app.docs_url is None

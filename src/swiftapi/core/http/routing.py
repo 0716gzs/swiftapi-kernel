@@ -1,0 +1,155 @@
+"""路由：路径模板匹配 + 方法分发（404 / 405 语义与 RFC 一致）。"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel
+
+from swiftapi.core.errors.base import MethodNotAllowed, NotFound
+from swiftapi.core.http.params import Binding, build_plan
+
+Handler = Callable[..., Awaitable[Any]]
+
+
+def compile_path(path: str) -> tuple[re.Pattern[str], tuple[str, ...]]:
+    """`/users/{user_id}` → 正则 + 参数名。参数只匹配单段，不允许跨越 `/`。"""
+    names: list[str] = []
+    pattern = "^"
+    for segment in re.split(r"(\{[^}]+\})", path):
+        if segment.startswith("{") and segment.endswith("}"):
+            name = segment[1:-1]
+            names.append(name)
+            pattern += f"(?P<{name}>[^/]+)"
+        else:
+            pattern += re.escape(segment)
+    return re.compile(pattern + "$"), tuple(names)
+
+
+@dataclass
+class Route:
+    path: str
+    methods: frozenset[str]
+    handler: Handler
+    plan: list[Binding] = field(default_factory=list)
+    name: str = ""
+    summary: str | None = None
+    description: str | None = None
+    tags: tuple[str, ...] = ()
+    response_model: type[BaseModel] | None = None
+    status_code: int = 200
+    include_in_schema: bool = True
+    regex: re.Pattern[str] = field(init=False, repr=False)
+    param_names: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        self.regex, self.param_names = compile_path(self.path)
+        if not self.name:
+            self.name = getattr(self.handler, "__name__", self.path)
+        if not self.plan:
+            self.plan = build_plan(self.handler)
+
+    def match(self, path: str) -> dict[str, str] | None:
+        matched = self.regex.match(path)
+        return matched.groupdict() if matched else None
+
+
+class Router:
+    def __init__(self, prefix: str = "", tags: Sequence[str] = ()) -> None:
+        self.prefix = prefix.rstrip("/")
+        self.tags = tuple(tags)
+        self.routes: list[Route] = []
+
+    # ---------------- 注册 ----------------
+
+    def add_route(
+        self,
+        path: str,
+        handler: Handler,
+        *,
+        methods: Iterable[str] = ("GET",),
+        summary: str | None = None,
+        description: str | None = None,
+        tags: Sequence[str] = (),
+        response_model: type[BaseModel] | None = None,
+        status_code: int = 200,
+        include_in_schema: bool = True,
+    ) -> Route:
+        route = Route(
+            path=f"{self.prefix}{path}" or "/",
+            methods=frozenset({method.upper() for method in methods}),
+            handler=handler,
+            summary=summary or (handler.__doc__ or "").strip().split("\n")[0] or None,
+            description=description or (handler.__doc__ or "").strip() or None,
+            tags=tuple({*self.tags, *tags}),
+            response_model=response_model,
+            status_code=status_code,
+            include_in_schema=include_in_schema,
+        )
+        self.routes.append(route)
+        return route
+
+    def api_route(
+        self,
+        path: str,
+        *,
+        methods: Iterable[str] = ("GET",),
+        **kwargs: Any,
+    ) -> Callable[[Handler], Handler]:
+        def decorator(handler: Handler) -> Handler:
+            self.add_route(path, handler, methods=methods, **kwargs)
+            return handler
+
+        return decorator
+
+    def get(self, path: str, **kwargs: Any) -> Callable[[Handler], Handler]:
+        return self.api_route(path, methods=("GET",), **kwargs)
+
+    def post(self, path: str, **kwargs: Any) -> Callable[[Handler], Handler]:
+        return self.api_route(path, methods=("POST",), **kwargs)
+
+    def put(self, path: str, **kwargs: Any) -> Callable[[Handler], Handler]:
+        return self.api_route(path, methods=("PUT",), **kwargs)
+
+    def patch(self, path: str, **kwargs: Any) -> Callable[[Handler], Handler]:
+        return self.api_route(path, methods=("PATCH",), **kwargs)
+
+    def delete(self, path: str, **kwargs: Any) -> Callable[[Handler], Handler]:
+        return self.api_route(path, methods=("DELETE",), **kwargs)
+
+    def include_router(self, router: Router, *, prefix: str = "") -> None:
+        base = f"{self.prefix}{prefix}".rstrip("/")
+        for route in router.routes:
+            self.routes.append(
+                Route(
+                    path=f"{base}{route.path}",
+                    methods=route.methods,
+                    handler=route.handler,
+                    plan=route.plan,
+                    name=route.name,
+                    summary=route.summary,
+                    description=route.description,
+                    tags=tuple({*self.tags, *route.tags}),
+                    response_model=route.response_model,
+                    status_code=route.status_code,
+                    include_in_schema=route.include_in_schema,
+                )
+            )
+
+    # ---------------- 匹配 ----------------
+
+    def resolve(self, method: str, path: str) -> tuple[Route, dict[str, str]]:
+        allowed: set[str] = set()
+        for route in self.routes:
+            params = route.match(path)
+            if params is None:
+                continue
+            if method in route.methods or (method == "HEAD" and "GET" in route.methods):
+                return route, params
+            allowed |= route.methods
+        if allowed:
+            raise MethodNotAllowed(allowed=sorted(allowed))
+        raise NotFound(f"路径不存在: {path}")

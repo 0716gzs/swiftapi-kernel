@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import re
 
-from starlette.datastructures import Headers, MutableHeaders
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
 from swiftapi.config.constants import REQUEST_ID_HEADER, TRACE_ID_HEADER, TRACEPARENT_HEADER
+from swiftapi.core.http.types import ASGIApp, Headers, Message, MutableHeaders, Receive, Scope, Send
 from swiftapi.core.observability.context import bind, current, new_request_id, unbind
 
 _VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
@@ -27,7 +25,7 @@ class RequestIDMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = Headers(scope=scope)
+        headers = Headers.from_scope(scope)
         incoming = headers.get(REQUEST_ID_HEADER)
         request_id = incoming if incoming and _VALID_REQUEST_ID.match(incoming) else new_request_id()
 
@@ -37,7 +35,7 @@ class RequestIDMiddleware:
 
         async def send_with_ids(message: Message) -> None:
             if message["type"] == "http.response.start":
-                mutable = MutableHeaders(scope=message)
+                mutable = MutableHeaders(message)
                 mutable[REQUEST_ID_HEADER] = ctx.request_id
                 mutable[TRACE_ID_HEADER] = ctx.trace_id
             await send(message)

@@ -7,10 +7,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
-from fastapi import FastAPI
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import TYPE_CHECKING
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.container import Container
@@ -18,16 +17,21 @@ from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.observability.logging import get_logger
 from swiftapi.version import __version__
 
+if TYPE_CHECKING:  # pragma: no cover
+    from swiftapi.core.http.app import App
+
 logger = get_logger("swiftapi.lifecycle")
+
+Lifespan = Callable[["App"], AbstractAsyncContextManager[None]]
 
 
 def build_lifespan(
     settings: Settings,
     container: Container,
     health: HealthRegistry,
-) -> object:
+) -> Lifespan:
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: App) -> AsyncIterator[None]:
         # 1) 依赖图校验：缺失/环/作用域倒挂 → 直接拒绝启动
         container.seal()
         # 2) 就绪

@@ -6,7 +6,7 @@ CSP 默认只允许同源脚本，配合"无 CDN"的文档页设计。
 
 from __future__ import annotations
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from swiftapi.core.http.types import ASGIApp, Message, Receive, Scope, Send
 
 _BASE_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",

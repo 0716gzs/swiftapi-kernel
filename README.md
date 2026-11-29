@@ -1,6 +1,6 @@
 # SwiftAPI
 
-**异步微服务工程内核** —— 站在 FastAPI 之上，补齐"从 hello world 到能上生产"之间那段没人愿意写、但每个团队都要重写一遍的代码。
+**异步微服务工程内核** —— **不依赖任何 Web 框架**（无 FastAPI / Starlette / Django / Flask），自研 ASGI 微框架 + Pydantic 契约，补齐"从 hello world 到能上生产"之间那段没人愿意写、但每个团队都要重写一遍的代码。
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户。
 
@@ -133,7 +133,32 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 - 请求体超限返回 **problem+json 的 413**（框架自带的返回 text/plain，破坏契约，故自研）；
 - 安全头含 CSP / HSTS（生产自动开启）/ XCTO / Referrer-Policy。
 
-### 6. 双基类模型层（`swiftapi.db`）
+### 6. 自研 ASGI 微框架（`core/http`）
+
+零框架依赖，只实现服务端真正需要的六件事：
+
+| 模块 | 职责 |
+|---|---|
+| `app.py` | `App`：装配、中间件链（后加者在外层）、异常分发、lifespan、OpenAPI 端点 |
+| `routing.py` | `Route` / `Router`：`{param}` 路径模板、方法分发、404/405（405 带 `Allow`） |
+| `params.py` | 参数绑定：`Path` / `Query` / `Header` / `Body` / `Depends`，Pydantic 校验，失败 → 422 |
+| `request.py` | `Request`：headers / query / path_params / body / json / client |
+| `responses.py` | `Response` / `JSONResponse`（orjson）/ `PlainText` / `HTML` / `NoContent` |
+| `openapi.py` | OpenAPI 3.1 生成：路由 + Pydantic schema + problem+json 响应 |
+
+```python
+from swiftapi.core.http import App, Request, Path, Query, Body
+
+app = App(title="demo", version="1.0")
+
+@app.get("/users/{user_id}")
+async def get_user(user_id: UUID = Path(), verbose: bool = Query(False)) -> dict:
+    return {"id": str(user_id), "verbose": verbose}
+```
+
+**为什么自研**（详见 ADR-001）：错误契约必须一个出口（框架自带异常处理会绕过 problem+json）；框架的 deprecated 演进会穿透到业务；OpenAPI 要由我们决定多租户头与错误码；依赖面收敛到 Pydantic + SQLAlchemy。代价是自行维护路由/绑定/OpenAPI 约 1.5k 行。
+
+### 7. 双基类模型层（`swiftapi.db`）
 
 ```python
 from swiftapi.db import BaseModel, TenantScopedModel
@@ -162,6 +187,7 @@ src/swiftapi/
 ├── config/         # 统一 Settings + 环境差异 + 常量
 ├── core/
 │   ├── container.py        # DI 容器（三作用域 + 启动校验）
+│   ├── http/               # 自研 ASGI 微框架（app/routing/params/request/responses/openapi）
 │   ├── errors/             # 错误码 / problem+json / 处理器
 │   ├── http/middleware/    # 纯 ASGI 中间件（一个文件一个关注点）
 │   ├── db/                 # BaseModel / TenantScopedModel / Mixin / 类型 / 健康检查
@@ -180,6 +206,7 @@ tests/
 
 | 约定 | 手段 |
 |---|---|
+| 禁止引入任何 Web 框架（fastapi / starlette / flask / django） | ruff `banned-api` + import-linter |
 | 业务模型只能用 `swiftapi.db.BaseModel` / `TenantScopedModel` | ruff `banned-api` 拦截 `DeclarativeBase` |
 | 校验模型只能用 `StrictModel`（P3 提供） | ruff `banned-api` 拦截 `pydantic.BaseModel` |
 | `core/app/config` 不得依赖业务模块 | import-linter |

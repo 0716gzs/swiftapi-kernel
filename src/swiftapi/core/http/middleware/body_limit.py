@@ -12,13 +12,11 @@
 
 from __future__ import annotations
 
-from starlette.datastructures import Headers
-from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
 from swiftapi.core.errors.base import PayloadTooLarge
 from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.errors.problem import build_problem
+from swiftapi.core.http.responses import JSONResponse
+from swiftapi.core.http.types import ASGIApp, Headers, Message, Receive, Scope, Send
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
@@ -42,7 +40,7 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        declared = Headers(scope=scope).get("content-length")
+        declared = Headers.from_scope(scope).get("content-length")
         if declared is not None:
             try:
                 declared_size = int(declared)
