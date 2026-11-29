@@ -1,4 +1,4 @@
-"""ASGI 应用：装配、中间件链、异常分发、lifespan、OpenAPI 端点。
+"""ASGI 应用：装配、中间件链、异常分发、请求作用域、超时、优雅停机。
 
 调用链（与架构文档 §9.2 一致）：
     ASGI server → 用户中间件（后加者在外层）→ 路由匹配 → 参数绑定 → handler → 响应
@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from types import SimpleNamespace
@@ -13,9 +14,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from swiftapi.core.errors.base import AppError
+from swiftapi.core.container import Container, ContainerError, RequestScope
+from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.errors.handlers import problem_response
-from swiftapi.core.errors.validation import RequestValidationError
 from swiftapi.core.http.openapi import build_openapi
 from swiftapi.core.http.params import resolve
 from swiftapi.core.http.request import Request
@@ -36,6 +37,9 @@ class App:
         description: str = "",
         openapi_url: str = "/openapi.json",
         lifespan: Lifespan | None = None,
+        container: Container | None = None,
+        request_timeout_s: float = 5.0,
+        graceful_shutdown_timeout_s: float = 25.0,
     ) -> None:
         self.title = title
         self.version = version
@@ -46,20 +50,27 @@ class App:
         self.redoc_url: str | None = None
         self.debug = False
         self.state = SimpleNamespace(ready=False)
+        self.container = container
+        self.request_timeout_s = request_timeout_s
+        self.graceful_shutdown_timeout_s = graceful_shutdown_timeout_s
         self.router = Router()
         self.user_middleware: list[tuple[type[Any], dict[str, Any]]] = []
         self.exception_handlers: dict[type[BaseException], ErrorHandler] = {}
         self._lifespan = lifespan
         self._lifespan_cm: AbstractAsyncContextManager[None] | None = None
         self._stack: ASGIApp | None = None
+        self._active = 0
+        self._draining = False
+        self._idle = asyncio.Event()
+        self._idle.set()
         if openapi_url:
-            self.router.add_route(
-                openapi_url, self._openapi_endpoint, include_in_schema=False
-            )
+            self.router.add_route(openapi_url, self._openapi_endpoint, include_in_schema=False)
 
     # ---------------- 装配 ----------------
 
     def add_middleware(self, middleware_class: type[Any], **options: Any) -> None:
+        if self._stack is not None:
+            raise RuntimeError("中间件必须在首次请求之前注册")
         self.user_middleware.append((middleware_class, options))
 
     def add_exception_handler(
@@ -91,6 +102,27 @@ class App:
     @property
     def lifespan_context(self) -> AbstractAsyncContextManager[None] | None:
         return self._lifespan(self) if self._lifespan else None
+
+    # ---------------- 优雅停机 ----------------
+
+    @property
+    def active_requests(self) -> int:
+        return self._active
+
+    def begin_drain(self) -> None:
+        """停止接收新请求：新请求直接 503 SERVICE_DRAINING。"""
+        self._draining = True
+
+    async def wait_idle(self, timeout_s: float) -> bool:
+        """等待在飞请求结束；返回是否在超时前清空。"""
+        if self._active == 0:
+            return True
+        try:
+            async with asyncio.timeout(timeout_s):
+                await self._idle.wait()
+        except TimeoutError:
+            return False
+        return True
 
     # ---------------- ASGI ----------------
 
@@ -135,20 +167,55 @@ class App:
 
     async def _handle_http(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
+
+        if self._draining:
+            response: Response = problem_response(
+                ErrorCode.SERVICE_DRAINING,
+                detail="实例正在停机，请重试其他实例",
+                instance=request.path,
+                headers={"Connection": "close"},
+            )
+            await response(scope, receive, send)
+            return
+
+        self._active += 1
+        self._idle.clear()
+        request_scope = RequestScope()
         try:
             route, path_params = self.router.resolve(request.method, request.path)
             scope["route"] = route
             request.path_params = path_params
-            kwargs = await resolve(route.plan, request)
-            result = await route.handler(**kwargs)
-            response = self._to_response(result, route)
-        except BaseException as exc:
-            response = await self._dispatch_error(exc, request)
-        if request.method == "HEAD":
-            response = Response(
-                b"", status_code=response.status_code, headers=response.headers
+            kwargs = await resolve(
+                route.plan,
+                request,
+                container=self.container,
+                request_scope=request_scope,
             )
+            result = await self._invoke(route, kwargs)
+            response = self._to_response(result, route)
+        except TimeoutError:
+            response = problem_response(
+                ErrorCode.TIMEOUT,
+                detail=f"请求超过 {self.request_timeout_s:.1f}s 预算",
+                instance=request.path,
+            )
+        except Exception as exc:
+            response = await self._dispatch_error(exc, request)
+        finally:
+            self._active -= 1
+            if self._active == 0:
+                self._idle.set()
+            await request_scope.close()
+
+        if request.method == "HEAD":
+            response = Response(b"", status_code=response.status_code, headers=response.headers)
         await response(scope, receive, send)
+
+    async def _invoke(self, route: Route, kwargs: dict[str, Any]) -> Any:
+        if self.request_timeout_s <= 0:
+            return await route.handler(**kwargs)
+        async with asyncio.timeout(self.request_timeout_s):
+            return await route.handler(**kwargs)
 
     def _to_response(self, result: Any, route: Route) -> Response:
         if isinstance(result, Response):
@@ -163,25 +230,13 @@ class App:
         return JSONResponse(payload, status_code=route.status_code)
 
     async def _dispatch_error(self, exc: BaseException, request: Request) -> Response:
+        """唯一分发入口：只认注册过的处理器，未注册直接抛（由服务器记录）。"""
         for exc_type, handler in self.exception_handlers.items():
             if isinstance(exc, exc_type):
                 return await handler(request, exc)
-        if isinstance(exc, AppError):
-            return problem_response(exc.code, detail=exc.detail, headers=exc.headers or None)
-        if isinstance(exc, RequestValidationError):
-            return problem_response(
-                # 延迟导入避免环：错误码表与 problem 构造在本模块之外
-                _validation_code(),
-                detail=f"{len(exc.errors)} field(s) failed validation",
-                errors=exc.errors,
-            )
+        if isinstance(exc, ContainerError):
+            raise exc
         raise exc
 
     async def _openapi_endpoint(self, request: Request) -> Response:
         return JSONResponse(self.openapi())
-
-
-def _validation_code() -> Any:
-    from swiftapi.core.errors.codes import ErrorCode
-
-    return ErrorCode.VALIDATION_ERROR

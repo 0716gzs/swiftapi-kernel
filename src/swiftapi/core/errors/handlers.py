@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final, Protocol
 
 import structlog
 
@@ -102,9 +102,12 @@ async def unhandled_handler(request: Request, exc: BaseException) -> Response:
     )
 
 
-def register_exception_handlers(app: object) -> None:
+class _ExceptionHandlerHost(Protocol):
+    def add_exception_handler(self, exc_type: type[BaseException], handler: Any) -> None: ...
+
+
+def register_exception_handlers(app: _ExceptionHandlerHost) -> None:
     """注册顺序即匹配顺序：越具体的类型越靠前，Exception 兜底最后。"""
-    add_handler = app.add_exception_handler
-    add_handler(RequestValidationError, validation_handler)
-    add_handler(AppError, app_error_handler)
-    add_handler(Exception, unhandled_handler)
+    app.add_exception_handler(RequestValidationError, validation_handler)
+    app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(Exception, unhandled_handler)

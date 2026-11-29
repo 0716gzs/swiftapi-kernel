@@ -27,9 +27,9 @@ app.add_typer(config_app, name="config")
 console = Console()
 
 
-def _load_or_exit() -> object:
+def _load_or_exit(settings_module: str | None = None) -> object:
     try:
-        return load_settings()
+        return load_settings(settings_module)
     except SettingsError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
@@ -42,20 +42,24 @@ def version() -> None:
 
 
 @config_app.command("show")
-def config_show() -> None:
+def config_show(
+    settings: str | None = typer.Option(None, "--settings", "-s", help="settings 模块路径"),
+) -> None:
     """打印生效配置摘要（密钥只显示指纹）。"""
-    settings = _load_or_exit()
-    summary = settings.redacted_summary()  # type: ignore[attr-defined]
+    settings_obj = _load_or_exit(settings)
+    summary = settings_obj.redacted_summary()  # type: ignore[attr-defined]
     console.print_json(json.dumps(summary, ensure_ascii=False, default=str))
 
 
 @app.command()
-def check() -> None:
+def check(
+    settings: str | None = typer.Option(None, "--settings", "-s", help="settings 模块路径"),
+) -> None:
     """启动自检：配置校验 + 依赖图校验（不连接任何外部服务）。"""
     from swiftapi.app.factory import build_container
 
-    settings = _load_or_exit()
-    container = build_container(settings)  # type: ignore[arg-type]
+    settings_obj = _load_or_exit(settings)
+    container = build_container(settings_obj)  # type: ignore[arg-type]
 
     table = Table(title="启动自检")
     table.add_column("检查项")
@@ -70,8 +74,8 @@ def check() -> None:
         console.print(table)
         raise typer.Exit(code=1) from exc
 
-    table.add_row("数据库方言", settings.database.dialect)  # type: ignore[attr-defined]
-    table.add_row("多租户", "开启" if settings.tenant.enabled else "关闭")  # type: ignore[attr-defined]
+    table.add_row("数据库方言", settings_obj.database.dialect)  # type: ignore[attr-defined]
+    table.add_row("多租户", "开启" if settings_obj.tenant.enabled else "关闭")  # type: ignore[attr-defined]
     console.print(table)
 
 

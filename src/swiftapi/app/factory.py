@@ -11,7 +11,7 @@ import sys
 from swiftapi.app.lifespan import build_lifespan
 from swiftapi.app.routers import build_system_router
 from swiftapi.config.settings import Settings, SettingsError, load_settings
-from swiftapi.core.container import Container, Provider, Scope
+from swiftapi.core.container import Container
 from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.errors.handlers import register_exception_handlers
 from swiftapi.core.http import App
@@ -25,20 +25,6 @@ def build_container(settings: Settings) -> Container:
     """注册内核级 provider。业务模块的自有 provider 在 P3 由模块自己注册。"""
     container = Container()
     container.register_value("settings", settings)
-
-    async def _make_health(settings: Settings) -> HealthRegistry:
-        registry = HealthRegistry(timeout_s=1.0, cache_ttl_s=5.0)
-
-        async def _check_settings() -> None:
-            if not settings.app.name:
-                raise RuntimeError("app.name 为空")
-
-        registry.register("settings", _check_settings)
-        return registry
-
-    container.register(
-        Provider(key="health", factory=_make_health, scope=Scope.SINGLETON, deps=("settings",))
-    )
     return container
 
 
@@ -49,11 +35,18 @@ def build_app(settings: Settings) -> App:
     container = build_container(settings)
     health = HealthRegistry(timeout_s=1.0, cache_ttl_s=5.0)
 
+    async def _check_settings() -> None:
+        if not settings.app.name:
+            raise RuntimeError("app.name 为空")
+
     async def _check_container() -> None:
         if "settings" not in container:
             raise RuntimeError("容器缺少 settings")
 
+    health.register("settings", _check_settings)
     health.register("container", _check_container)
+    # 单一实例：容器与 app.state 共享同一个 registry（禁止两处 new）
+    container.register_value("health", health)
 
     app = App(
         title=f"{settings.app.name} API",
@@ -61,6 +54,9 @@ def build_app(settings: Settings) -> App:
         description="SwiftAPI —— 异步微服务工程内核",
         openapi_url="/openapi.json",
         lifespan=build_lifespan(settings, container, health),
+        container=container,
+        request_timeout_s=settings.server.request_timeout_s,
+        graceful_shutdown_timeout_s=settings.server.graceful_shutdown_timeout_s,
     )
 
     app.state.settings = settings
@@ -73,10 +69,10 @@ def build_app(settings: Settings) -> App:
     return app
 
 
-def create_app(settings: Settings | None = None) -> App:
+def create_app(settings: Settings | None = None, settings_module: str | None = None) -> App:
     """ASGI 入口：`uvicorn --factory swiftapi.app.factory:create_app`。"""
     try:
-        resolved = settings or load_settings()
+        resolved = settings or load_settings(settings_module)
     except SettingsError as exc:
         # 配置非法 → 进程退出，而不是带病运行
         print(str(exc), file=sys.stderr)

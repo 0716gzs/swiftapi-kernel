@@ -12,7 +12,7 @@
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| **P1 内核骨架** | 统一 Settings、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成 |
+| **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
 | P2 数据层 | 引擎/会话/UoW/CRUD 基类、方言适配器、迁移引擎 | ⬜ 待开始 |
 | P3 契约层 | StrictModel、分页、users 模块、OpenAPI 定制 | ⬜ 待开始 |
 | P4 韧性 | 超时/重试/熔断/限流/幂等/Outbox、缓存与消息后端 | ⬜ 待开始 |
@@ -55,7 +55,7 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 make check    # = ruff + mypy --strict + import-linter + pytest
-make cov      # 覆盖率（当前 92%）
+make cov      # 覆盖率（当前 90%）
 ```
 
 ---
@@ -65,6 +65,24 @@ make cov      # 覆盖率（当前 92%）
 ### 1. 统一配置（`config/settings.py`）
 
 **全项目只有一个 `Settings`**：任何模块不得读 `os.environ`，不得自建 `BaseSettings`。
+
+支持 **Django 风格的用户 settings 模块**（配置不写死在代码里）：
+
+```python
+# myproject/settings.py
+settings = {
+    "app": {"name": "orders", "env": "prod"},
+    "database": {"url": "postgresql+asyncpg://user:pass@db:5432/orders"},
+    "cache": {"enabled": True, "backend": "redis", "url": "redis://cache:6379/0"},
+}
+```
+
+```bash
+export SWIFTAPI_SETTINGS_MODULE=myproject.settings
+swiftapi check --settings myproject.settings
+```
+
+优先级：`显式传参 > SWIFTAPI__* 环境变量 > .env > 用户模块 > 内核默认值`。
 
 - 嵌套环境变量：`SWIFTAPI__DATABASE__URL`、`SWIFTAPI__CACHE__BACKEND`
 - 启动即校验，且**组合非法直接拒绝启动**：
@@ -212,7 +230,7 @@ tests/
 | `core/app/config` 不得依赖业务模块 | import-linter |
 | `config` 不得依赖 `app/core` | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 80% | pytest-cov（当前 92%） |
+| 覆盖率 ≥ 80% | pytest-cov（当前 90%） |
 
 ---
 

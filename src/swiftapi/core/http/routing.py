@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -13,6 +13,10 @@ from swiftapi.core.errors.base import MethodNotAllowed, NotFound
 from swiftapi.core.http.params import Binding, build_plan
 
 Handler = Callable[..., Awaitable[Any]]
+
+
+class RouteConflictError(ValueError):
+    """同一 path + method 重复注册：启动期直接失败，而不是静默覆盖。"""
 
 
 def compile_path(path: str) -> tuple[re.Pattern[str], tuple[str, ...]]:
@@ -51,6 +55,14 @@ class Route:
             self.name = getattr(self.handler, "__name__", self.path)
         if not self.plan:
             self.plan = build_plan(self.handler)
+        # 路径模板里的参数自动视为 Path 来源（lenient：不必强制写 Path()）
+        if self.param_names:
+            self.plan = [
+                replace(binding, kind="path", required=True)
+                if binding.kind == "query" and binding.name in self.param_names
+                else binding
+                for binding in self.plan
+            ]
 
     def match(self, path: str) -> dict[str, str] | None:
         matched = self.regex.match(path)
@@ -78,6 +90,14 @@ class Router:
         status_code: int = 200,
         include_in_schema: bool = True,
     ) -> Route:
+        method_set = frozenset({method.upper() for method in methods})
+        for existing in self.routes:
+            if existing.path == f"{self.prefix}{path}" and existing.methods & method_set:
+                conflict = sorted(existing.methods & method_set)
+                raise RouteConflictError(
+                    f"路由冲突: {conflict} {existing.path} 已注册（handler: {existing.name}）"
+                )
+
         route = Route(
             path=f"{self.prefix}{path}" or "/",
             methods=frozenset({method.upper() for method in methods}),

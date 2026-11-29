@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
@@ -42,13 +43,23 @@ def build_lifespan(
             env=settings.app.env.value,
             config=settings.redacted_summary(),
         )
+        started = time.monotonic()
         try:
             yield
         finally:
-            # 3) 优雅停机：先摘流量，再释放资源
+            # 3) 优雅停机：先摘流量 → 等在飞请求 → 释放资源
+            app.begin_drain()
             app.state.ready = False
+            timeout = settings.server.graceful_shutdown_timeout_s
+            idle = await app.wait_idle(timeout)
+            if not idle:
+                logger.warning("shutdown.forced", active=app.active_requests, timeout_s=timeout)
             health.invalidate()
             await container.aclose()
-            logger.info("app.stopped", version=__version__)
+            logger.info(
+                "app.stopped",
+                version=__version__,
+                drain_ms=round((time.monotonic() - started) * 1000, 3),
+            )
 
     return lifespan

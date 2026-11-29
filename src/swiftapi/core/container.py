@@ -195,6 +195,9 @@ class Container:
                 self._singleton_closers.append(closer)
         elif provider.scope is Scope.REQUEST:
             scope.cache[key] = instance
+            closer = getattr(instance, "aclose", None)
+            if callable(closer):
+                scope.add_closer(closer)
         return instance
 
     async def aclose(self) -> None:

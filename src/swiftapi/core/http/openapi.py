@@ -73,9 +73,9 @@ def _problem_response(components: dict[str, Any], description: str) -> dict[str,
     }
 
 
-def _operation(route: Route, components: dict[str, Any]) -> dict[str, Any]:
+def _operation(route: Route, components: dict[str, Any], operation_ids: set[str]) -> dict[str, Any]:
     operation: dict[str, Any] = {
-        "operationId": route.name,
+        "operationId": _unique_operation_id(route, operation_ids),
         "summary": route.summary or route.name,
         "responses": {
             str(route.status_code): {
@@ -106,15 +106,28 @@ def _operation(route: Route, components: dict[str, Any]) -> dict[str, Any]:
     return operation
 
 
+def _unique_operation_id(route: Route, taken: set[str]) -> str:
+    """OpenAPI 要求 operationId 全局唯一；按 tag 前缀 + 冲突计数去重。"""
+    base = f"{route.tags[0]}.{route.name}" if route.tags else route.name
+    candidate = base
+    index = 2
+    while candidate in taken:
+        candidate = f"{base}_{index}"
+        index += 1
+    taken.add(candidate)
+    return candidate
+
+
 def build_openapi(app: App) -> dict[str, Any]:
     components: dict[str, Any] = {"schemas": {}}
     paths: dict[str, dict[str, Any]] = {}
+    operation_ids: set[str] = set()
     for route in app.router.routes:
         if not route.include_in_schema:
             continue
         entry = paths.setdefault(route.path, {})
         for method in sorted(route.methods):
-            entry[method.lower()] = _operation(route, components)
+            entry[method.lower()] = _operation(route, components, operation_ids)
     return {
         "openapi": "3.1.0",
         "info": {

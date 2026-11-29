@@ -24,6 +24,7 @@ from typing import Any, get_type_hints
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from swiftapi.core.container import ContainerError
 from swiftapi.core.errors.problem import FieldError
 from swiftapi.core.errors.validation import RequestValidationError
 from swiftapi.core.http.request import Request
@@ -71,10 +72,17 @@ class Body(Marker):
 
 
 class Depends:
-    """依赖：调用一个函数/协程，把结果注入参数。"""
+    """依赖：从容器解析（推荐）或直接调用一个函数。
 
-    def __init__(self, dependency: Callable[..., Any]) -> None:
-        self.dependency = dependency
+        service: UserService = Depends("user_service")     # 容器 key，支持请求作用域
+        principal: Principal = Depends(current_principal)  # 纯函数，无状态
+    """
+
+    def __init__(self, dependency: str | Callable[..., Any]) -> None:
+        self.key: str | None = dependency if isinstance(dependency, str) else None
+        self.dependency: Callable[..., Any] | None = (
+            None if isinstance(dependency, str) else dependency
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +95,7 @@ class Binding:
     default: Any = None
     is_model: bool = False
     dependency: Callable[..., Any] | None = None
+    key: str | None = None
 
 
 def _is_model(annotation: Any) -> bool:
@@ -115,6 +124,7 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
                     required=True,
                     annotation=Any,
                     dependency=default.dependency,
+                    key=default.key,
                 )
             )
             continue
@@ -153,6 +163,22 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
     return bindings
 
 
+async def _resolve_dependency(
+    binding: Binding,
+    request: Request,
+    container: Any,
+    request_scope: Any,
+) -> Any:
+    if binding.key is not None:
+        if container is None or request_scope is None:
+            raise ContainerError(
+                f'Depends("{binding.key}") 需要容器，但当前 App 未挂载 container'
+            )
+        return await container.resolve(binding.key, request_scope)
+    assert binding.dependency is not None
+    return await _call_dependency(binding.dependency, request)
+
+
 async def _call_dependency(dependency: Callable[..., Any], request: Request) -> Any:
     result = dependency(request)
     if inspect.isawaitable(result):
@@ -173,7 +199,13 @@ async def _parse_model(raw: Any, annotation: Any, location: str) -> Any:
         ) from exc
 
 
-async def resolve(plan: list[Binding], request: Request) -> dict[str, Any]:
+async def resolve(
+    plan: list[Binding],
+    request: Request,
+    *,
+    container: Any = None,
+    request_scope: Any = None,
+) -> dict[str, Any]:
     """按 plan 绑定参数；任一失败抛 RequestValidationError（422）。"""
     kwargs: dict[str, Any] = {}
     errors: list[FieldError] = []
@@ -183,8 +215,7 @@ async def resolve(plan: list[Binding], request: Request) -> dict[str, Any]:
             kwargs[binding.name] = request
             continue
         if binding.kind == "depends":
-            assert binding.dependency is not None
-            kwargs[binding.name] = await _call_dependency(binding.dependency, request)
+            kwargs[binding.name] = await _resolve_dependency(binding, request, container, request_scope)
             continue
         if binding.kind == "body":
             raw_body = await request.json()

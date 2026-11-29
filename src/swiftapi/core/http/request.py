@@ -13,12 +13,14 @@ from swiftapi.core.http.types import Headers, Message, Receive, Scope
 
 
 class Request:
-    __slots__ = ("_body", "_receive", "path_params", "scope", "state")
+    __slots__ = ("_body", "_headers", "_query", "_receive", "path_params", "scope", "state")
 
     def __init__(self, scope: Scope, receive: Receive) -> None:
         self.scope = scope
         self._receive = receive
         self._body: bytes | None = None
+        self._headers: Headers | None = None
+        self._query: dict[str, str] | None = None
         self.state: dict[str, Any] = scope.setdefault("state", {})
         self.path_params: dict[str, str] = {}
 
@@ -36,7 +38,9 @@ class Request:
 
     @property
     def headers(self) -> Headers:
-        return Headers.from_scope(self.scope)
+        if self._headers is None:
+            self._headers = Headers.from_scope(self.scope)
+        return self._headers
 
     @property
     def client(self) -> tuple[str, int] | None:
@@ -50,8 +54,10 @@ class Request:
 
     @property
     def query_params(self) -> dict[str, str]:
-        """同名参数取第一个值（多值场景用 `query_params_multi`）。"""
-        return dict(parse_qsl(self.query_string, keep_blank_values=True))
+        """同名参数取第一个值（多值场景用 `query_params_multi`）。结果按请求缓存。"""
+        if self._query is None:
+            self._query = dict(parse_qsl(self.query_string, keep_blank_values=True))
+        return self._query
 
     @property
     def query_params_multi(self) -> dict[str, list[str]]:

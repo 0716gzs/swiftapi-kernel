@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
+import os
 from enum import StrEnum
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
@@ -23,9 +25,13 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from swiftapi.config.constants import SUPPORTED_DB_SCHEMES
+
+# Django 风格的"用户配置文件"入口：SWIFTAPI_SETTINGS_MODULE=myproject.settings
+SETTINGS_MODULE_ENV = "SWIFTAPI_SETTINGS_MODULE"
+_active_module: str | None = None
 
 
 class Env(StrEnum):
@@ -266,6 +272,28 @@ class Settings(BaseSettings):
         validate_default=True,
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """优先级：显式传参 > 环境变量 > .env > 用户 settings 模块 > 代码默认值。
+
+        与 Django 的差别：Django 里 settings 模块是唯一来源；这里允许环境变量覆盖它，
+        以便同一份 settings 模块在 dev/staging/prod 复用（12-Factor）。
+        """
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            ModuleSettingsSource(settings_cls),
+            file_secret_settings,
+        )
+
     app: AppSettings = Field(default_factory=AppSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
@@ -457,9 +485,88 @@ def format_validation_error(exc: ValidationError) -> str:
     return "配置校验失败：\n" + "\n".join(lines)
 
 
-def load_settings(**overrides: Any) -> Settings:
-    """加载配置；失败时抛 SettingsError（由 app factory / CLI 决定如何退出）。"""
+def _extract_settings(obj: Any, module_path: str) -> dict[str, Any]:
+    """把用户模块里的配置声明统一成嵌套 dict。"""
+    if isinstance(obj, dict):
+        return {str(key): value for key, value in obj.items()}
+    if isinstance(obj, type):
+        data: dict[str, Any] = {}
+        for name in dir(obj):
+            if name.startswith("_"):
+                continue
+            value = getattr(obj, name)
+            if callable(value):
+                continue
+            data[name] = value
+        return data
+    if callable(obj):
+        result = obj()
+        if isinstance(result, dict):
+            return {str(key): value for key, value in result.items()}
+    raise SettingsError(
+        f"settings 模块 {module_path!r} 里的配置必须是 dict 或类，得到 {type(obj).__name__}"
+    )
+
+
+def _load_settings_module(module_path: str) -> dict[str, Any]:
+    try:
+        module = importlib.import_module(module_path)
+    except ImportError as exc:
+        raise SettingsError(
+            f"无法导入 settings 模块 {module_path!r}：{exc}。"
+            f"请检查 PYTHONPATH，或设置 {SETTINGS_MODULE_ENV} 为可导入的模块路径"
+        ) from exc
+
+    for attribute in ("settings", "SETTINGS", "Settings"):
+        candidate = getattr(module, attribute, None)
+        if candidate is not None:
+            return _extract_settings(candidate, module_path)
+
+    raise SettingsError(
+        f"settings 模块 {module_path!r} 需要提供 `settings` dict、`SETTINGS` dict "
+        "或 `Settings` 类之一"
+    )
+
+
+class ModuleSettingsSource(PydanticBaseSettingsSource):
+    """用户自定义 settings 模块（Django 风格）。
+
+    用法：
+        # myproject/settings.py
+        settings = {
+            "app": {"name": "orders", "env": "prod"},
+            "database": {"url": "postgresql+asyncpg://..."},
+            "cache": {"enabled": True, "backend": "redis", "url": "redis://..."},
+        }
+
+        $ SWIFTAPI_SETTINGS_MODULE=myproject.settings swiftapi check
+    """
+
+    def __init__(self, settings_cls: type[BaseSettings]) -> None:
+        super().__init__(settings_cls)
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        module_path = _active_module or os.environ.get(SETTINGS_MODULE_ENV)
+        if not module_path:
+            return {}
+        return _load_settings_module(module_path)
+
+
+def load_settings(settings_module: str | None = None, **overrides: Any) -> Settings:
+    """加载配置：用户模块 + 环境变量 + 显式覆盖。
+
+    失败时抛 SettingsError（由 app factory / CLI 决定如何退出）。
+    """
+    global _active_module
+    previous = _active_module
+    if settings_module:
+        _active_module = settings_module
     try:
         return Settings(**overrides)
     except ValidationError as exc:
         raise SettingsError(format_validation_error(exc)) from exc
+    finally:
+        _active_module = previous
