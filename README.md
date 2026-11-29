@@ -329,15 +329,18 @@ tests/
 
 ---
 
-## 实测基线（2026-11-29，本机）
+## 实测与定容（k6，2026-11-29）
 
 ```
-/livez    5000 req / 50 并发 → 1132 RPS · p50 41ms · p95 61ms · p99 132ms · 0 错误
-/version  5000 req / 50 并发 → 1060 RPS · p50 42ms · p95 66ms · p99 258ms · 0 错误
+1500 RPS → p50 0.50ms · p95 1.18ms · 0 错误
+3000 RPS → p50 0.32ms · p95 7.42ms · 0 错误
+5000 RPS → p50 0.58ms · p95 52.97ms
 ```
 
-测法：`python tests/perf/load.py --url ... --total 5000 --concurrency 50`（asyncio + httpx）。
-**客户端是 Python，受 GIL 限制，数字偏保守**；k6 复测见 `make bench`。目标值（p99≤15ms / 4000 RPS）仍未验证。
+**保守定容：1000 RPS/实例**（观测安全点 1500 RPS @ p99≈2ms，预留 33% 余量）。
+压测期间宿主机 load average 8，高 RPS 段有噪声；4000 RPS 目标需独立压测机复测。
+
+故障演练（toxiproxy）：DB 断连 / Redis 超时 / 下游 100% 失败 **4/4 通过**，见 [演练报告](docs/ops/drill-2026-11-29.md)。
 
 ## 下一步
 
