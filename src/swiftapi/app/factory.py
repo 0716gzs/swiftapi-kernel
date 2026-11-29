@@ -11,8 +11,10 @@ import sys
 from swiftapi.app.lifespan import build_lifespan
 from swiftapi.app.routers import build_system_router
 from swiftapi.config.settings import Settings, SettingsError, load_settings
-from swiftapi.core.container import Container
+from swiftapi.core.container import Container, Provider, RequestScope, Scope
+from swiftapi.core.db.engine import Database, create_database, ping
 from swiftapi.core.db.health import HealthRegistry
+from swiftapi.core.db.unit_of_work import UnitOfWork
 from swiftapi.core.errors.handlers import register_exception_handlers
 from swiftapi.core.http import App
 from swiftapi.core.http.middleware import install_default_middlewares
@@ -25,6 +27,16 @@ def build_container(settings: Settings) -> Container:
     """注册内核级 provider。业务模块的自有 provider 在 P3 由模块自己注册。"""
     container = Container()
     container.register_value("settings", settings)
+
+    database = create_database(settings)
+    container.register_value("database", database)
+
+    async def _make_uow(database: Database) -> UnitOfWork:
+        return UnitOfWork(database.session_factory)
+
+    container.register(
+        Provider(key="uow", factory=_make_uow, scope=Scope.REQUEST, deps=("database",))
+    )
     return container
 
 
@@ -43,8 +55,16 @@ def build_app(settings: Settings) -> App:
         if "settings" not in container:
             raise RuntimeError("容器缺少 settings")
 
+    database = container.provider("database")  # 仅为类型/存在性校验，实际解析在启动时
+    del database
+
+    async def _check_database() -> None:
+        db = await container.resolve("database", RequestScope())
+        await ping(db)
+
     health.register("settings", _check_settings)
     health.register("container", _check_container)
+    health.register("database", _check_database)
     # 单一实例：容器与 app.state 共享同一个 registry（禁止两处 new）
     container.register_value("health", health)
 

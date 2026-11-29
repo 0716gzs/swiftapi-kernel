@@ -15,9 +15,10 @@ from swiftapi.config.settings import Settings
 
 
 @pytest.fixture()
-def settings() -> Settings:
+def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
+        database={"url": f"sqlite+aiosqlite:///{tmp_path}/app.db"},
         observability={"log_format": "console", "log_level": "WARNING"},
         docs={"enabled": False},
     )

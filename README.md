@@ -13,9 +13,9 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
-| P2 数据层 | 引擎/会话/UoW/CRUD 基类、方言适配器、迁移引擎 | ⬜ 待开始 |
+| **P2 数据层** | 引擎/会话/UoW/CRUD 基类 ✅；方言适配器、迁移引擎 ⬜ | 🚧 进行中 |
 | P3 契约层 | StrictModel、分页、users 模块、OpenAPI 定制 | ⬜ 待开始 |
-| P4 韧性 | 超时/重试/熔断/限流/幂等/Outbox、缓存与消息后端 | ⬜ 待开始 |
+| P4 韧性 | 重试/熔断/限流/幂等/Outbox、缓存与消息后端（超时与停机已实现） | ⬜ 待开始 |
 | P5 运维面 | 文档页（重写 Swagger UI）、管理后台 | ⬜ 待开始 |
 
 **目前可运行的是内核**：能起服务、能校验配置、能返回标准错误、能出指标和探针、能定义模型。业务模块与数据库连接尚未接入（P2）。
@@ -55,7 +55,7 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 make check    # = ruff + mypy --strict + import-linter + pytest
-make cov      # 覆盖率（当前 90%）
+make cov      # 覆盖率（当前 88%）
 ```
 
 ---
@@ -176,7 +176,26 @@ async def get_user(user_id: UUID = Path(), verbose: bool = Query(False)) -> dict
 
 **为什么自研**（详见 ADR-001）：错误契约必须一个出口（框架自带异常处理会绕过 problem+json）；框架的 deprecated 演进会穿透到业务；OpenAPI 要由我们决定多租户头与错误码；依赖面收敛到 Pydantic + SQLAlchemy。代价是自行维护路由/绑定/OpenAPI 约 1.5k 行。
 
-### 7. 双基类模型层（`swiftapi.db`）
+### 7. 数据层：UoW + CRUD（`swiftapi.db`）
+
+```python
+from swiftapi.db import BaseModel, TenantScopedModel, CRUDBase, UnitOfWork
+
+class UserCRUD(CRUDBase[User]):
+    pass
+
+async def rename(uow: UnitOfWork, user_id: UUID, name: str) -> None:
+    async with uow:                       # 事务边界在用例层
+        user = await UserCRUD(User).get_or_raise(uow.session, user_id, tenant_id=tid)
+        await UserCRUD(User).update(uow.session, user, {"display_name": name})
+```
+
+- **一次用例一个事务**：异常必回滚（集成测试用真实 SQLite 验证）；
+- **租户 fail-closed**：租户表查询不给 `tenant_id` 直接抛 `TenantRequired`，不给"忘了传"留余地；
+- **软删自动过滤**：`deleted_at IS NULL`，`include_deleted=True` 才看得到；
+- **过滤/排序白名单**：未知字段 `ValueError`，避免任意列扫描。
+
+### 8. 双基类模型层（`swiftapi.db`）
 
 ```python
 from swiftapi.db import BaseModel, TenantScopedModel
@@ -230,7 +249,7 @@ tests/
 | `core/app/config` 不得依赖业务模块 | import-linter |
 | `config` 不得依赖 `app/core` | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 80% | pytest-cov（当前 90%） |
+| 覆盖率 ≥ 80% | pytest-cov（当前 88%） |
 
 ---
 

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from swiftapi.config.environments import is_production
 from swiftapi.config.settings import Settings
+from swiftapi.core.http.cors import CORSMiddleware
 from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
 from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
 from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
@@ -25,6 +26,7 @@ if TYPE_CHECKING:  # pragma: no cover
 __all__ = [
     "AccessLogMiddleware",
     "BodyLimitMiddleware",
+    "CORSMiddleware",
     "RequestIDMiddleware",
     "SecurityHeadersMiddleware",
     "TimingMiddleware",
@@ -37,4 +39,10 @@ def install_default_middlewares(app: App, settings: Settings) -> None:
     app.add_middleware(TimingMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.server.max_request_body_bytes)
     app.add_middleware(SecurityHeadersMiddleware, hsts=is_production(settings))
+    if settings.security.cors_allow_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.security.cors_allow_origins,
+            allow_credentials=True,
+        )
     app.add_middleware(RequestIDMiddleware)

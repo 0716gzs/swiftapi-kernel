@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from swiftapi.core.db.base_model import NAMING_CONVENTION, BaseModel
+from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.db.mixins import AuditMixin, SoftDeleteMixin, TimestampMixin, VersionMixin
 from swiftapi.core.db.snapshot import ColumnSnapshot, TableSnapshot
 from swiftapi.core.db.tenant_model import TenantScopedModel
@@ -20,6 +21,7 @@ from swiftapi.core.db.types import (
     TZDateTime,
     UUIDType,
 )
+from swiftapi.core.db.unit_of_work import UnitOfWork
 
 # 短别名：偏好简洁写法的团队可用 `Model` / `TenantModel`
 Model = BaseModel
@@ -29,6 +31,7 @@ __all__ = [
     "NAMING_CONVENTION",
     "AuditMixin",
     "BaseModel",
+    "CRUDBase",
     "ColumnSnapshot",
     "JSONType",
     "LongText",
@@ -42,5 +45,6 @@ __all__ = [
     "TenantScopedModel",
     "TimestampMixin",
     "UUIDType",
+    "UnitOfWork",
     "VersionMixin",
 ]

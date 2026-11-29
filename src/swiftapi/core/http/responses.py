@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import orjson
@@ -82,6 +82,44 @@ class HTMLResponse(Response):
         headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(content, status_code=status_code, headers=headers)
+
+
+class StreamingResponse(Response):
+    """流式响应：SSE / 大文件 / 长列表导出。
+
+    与 `Response` 的区别：不预计算 content-length，分块 send，支持客户端提前断开。
+    """
+
+    def __init__(
+        self,
+        content: AsyncIterator[bytes],
+        *,
+        status_code: int = 200,
+        headers: Mapping[str, str] | None = None,
+        media_type: str = "application/octet-stream",
+    ) -> None:
+        super().__init__(b"", status_code=status_code, headers=headers, media_type=media_type)
+        self.body_iterator = content
+
+    @property
+    def headers(self) -> dict[str, str]:
+        headers = {"content-type": self.media_type}
+        headers.update({k.lower(): v for k, v in self._headers.items()})
+        return headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": self.status_code,
+                "headers": [
+                    (k.encode("latin-1"), v.encode("latin-1")) for k, v in self.headers.items()
+                ],
+            }
+        )
+        async for chunk in self.body_iterator:
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+        await send({"type": "http.response.body", "body": b""})
 
 
 class NoContentResponse(Response):

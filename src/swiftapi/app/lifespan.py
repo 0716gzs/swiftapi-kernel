@@ -13,7 +13,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
 
 from swiftapi.config.settings import Settings
-from swiftapi.core.container import Container
+from swiftapi.core.container import Container, RequestScope
 from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.observability.logging import get_logger
 from swiftapi.version import __version__
@@ -35,6 +35,9 @@ def build_lifespan(
     async def lifespan(app: App) -> AsyncIterator[None]:
         # 1) 依赖图校验：缺失/环/作用域倒挂 → 直接拒绝启动
         container.seal()
+        # 1.5) 解析单例（引擎不建连接，但确保关闭时能 dispose）
+        if "database" in container:
+            await container.resolve("database", RequestScope())
         # 2) 就绪
         app.state.ready = True
         logger.info(

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from swiftapi.core.http.app import App
+from swiftapi.core.http.cors import CORSMiddleware
 from swiftapi.core.http.params import Body, Depends, Header, Path, Query
 from swiftapi.core.http.request import Request
 from swiftapi.core.http.responses import (
@@ -15,6 +16,7 @@ from swiftapi.core.http.responses import (
     NoContentResponse,
     PlainTextResponse,
     Response,
+    StreamingResponse,
 )
 from swiftapi.core.http.routing import Route, Router
 from swiftapi.core.http.types import ASGIApp, Headers, Message, Receive, Scope, Send
@@ -23,6 +25,7 @@ __all__ = [
     "ASGIApp",
     "App",
     "Body",
+    "CORSMiddleware",
     "Depends",
     "HTMLResponse",
     "Header",
@@ -40,4 +43,5 @@ __all__ = [
     "Router",
     "Scope",
     "Send",
+    "StreamingResponse",
 ]
