@@ -56,7 +56,7 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 make check    # = ruff + mypy --strict + import-linter + pytest
-make cov      # 覆盖率（当前 87.9%）
+make cov      # 覆盖率（当前 85.9%，门槛 85%）
 ```
 
 ---
@@ -437,7 +437,7 @@ tests/
 | 校验模型只能用 `StrictModel` / `OutModel` | ruff `banned-api`（拦 `pydantic.BaseModel`） |
 | `core` / `config` 不得依赖业务模块 | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 80% | pytest-cov（当前 ~85%） |
+| 覆盖率 ≥ 85% | pytest-cov（当前 85.9%） |
 | 生成物必须能编译/能跑 | `compileall` + 元测试（`test_new_resource.py`） |
 
 ---

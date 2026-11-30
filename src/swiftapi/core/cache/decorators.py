@@ -41,6 +41,8 @@ async def cached(
     except BaseException as exc:
         if not future.done():
             future.set_exception(exc)
+            # 标记为已取回：没有跟随者时避免 "Future exception was never retrieved"
+            future.exception()
         raise
     finally:
         _inflight.pop(key, None)

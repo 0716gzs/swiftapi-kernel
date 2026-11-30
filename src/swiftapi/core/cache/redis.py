@@ -11,14 +11,18 @@ class RedisCache:
     name = "redis"
     ttl_precision = TTLPrecision.EXACT
 
-    def __init__(self, url: str, *, max_connections: int = 20) -> None:
+    def __init__(self, url: str, *, max_connections: int = 20, client: Any = None) -> None:
+        self._client: Any
+        if client is not None:
+            self._client = client
+            return
         try:
             from redis.asyncio import Redis
         except ImportError as exc:  # pragma: no cover - 取决于可选依赖
             raise RuntimeError(
                 "cache.backend=redis 需要安装 redis：uv pip install 'swiftapi[cache]'"
             ) from exc
-        self._client: Any = Redis.from_url(
+        self._client = Redis.from_url(
             url, max_connections=max_connections, decode_responses=False
         )
 

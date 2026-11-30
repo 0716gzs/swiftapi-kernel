@@ -164,3 +164,53 @@ async def test_bulk_disable_with_csrf(client: httpx.AsyncClient) -> None:
     )
     assert response.status_code == 200
     assert "已禁用" in response.text
+
+
+async def test_admin_index_and_static(client: httpx.AsyncClient) -> None:
+    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
+    index = await client.get("/admin", headers=headers)
+    assert index.status_code == 200
+    assert "/admin/users" in index.text
+
+    js = await client.get("/admin/static/admin.js")
+    assert js.status_code == 200
+
+
+async def test_export_unknown_model_is_404(client: httpx.AsyncClient) -> None:
+    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
+    response = await client.get("/admin/nope/export.csv", headers=headers)
+    assert response.status_code == 404
+
+
+async def test_bulk_rejects_over_limit(client: httpx.AsyncClient) -> None:
+    subject = str(uuid.uuid4())
+    headers = {"authorization": f"Bearer {_token(['admin'], subject)}"}
+    page = await client.get("/admin/users", headers=headers)
+    csrf = re.search(r"name='csrf' value='([0-9a-f]+)'", page.text)
+    assert csrf
+
+    from urllib.parse import urlencode
+
+    body = urlencode(
+        [
+            ("csrf", csrf.group(1)),
+            *[("ids", str(uuid.uuid4())) for _ in range(101)],
+        ]
+    )
+    response = await client.post(
+        "/admin/users/bulk",
+        content=body,
+        headers={**headers, "content-type": "application/x-www-form-urlencoded"},
+    )
+    assert response.status_code == 403
+
+
+async def test_update_without_csrf_is_403(client: httpx.AsyncClient) -> None:
+    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
+    page = await client.get("/admin/users", headers=headers)
+    target = re.search(r"name='ids' value='([0-9a-f-]+)'", page.text)
+    assert target
+    response = await client.post(
+        f"/admin/users/{target.group(1)}", data={"display_name": "Hacked"}, headers=headers
+    )
+    assert response.status_code == 403
