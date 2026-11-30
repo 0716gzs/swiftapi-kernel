@@ -38,6 +38,12 @@ class CommentCreate(StrictModel):
     body: Body
 
 
+class CommentUpdate(StrictModel):
+    """后台编辑用的契约：只允许改评论正文。"""
+
+    body: Body
+
+
 class CommentOut(OutModel):
     id: UUID
     ticket_id: UUID

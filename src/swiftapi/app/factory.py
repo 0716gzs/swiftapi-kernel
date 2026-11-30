@@ -24,7 +24,7 @@ from swiftapi.core.http import App, Router
 from swiftapi.core.http.middleware import install_default_middlewares
 from swiftapi.core.messaging.factory import create_bus
 from swiftapi.core.observability import metrics
-from swiftapi.core.observability.logging import configure_logging
+from swiftapi.core.observability.logging import configure_logging, get_logger
 from swiftapi.core.resilience.client import OutboundClient
 from swiftapi.core.security.jwt import JwtVerifier
 from swiftapi.core.tenant.catalog import StaticTenantCatalog
@@ -51,6 +51,18 @@ def build_container(settings: Settings, database: Database) -> Container:
     return container
 
 
+def _warn_config_mismatches(settings: Settings) -> None:
+    """启动时把"配了但不会生效"的组合喊出来——比线上 413 好查得多。"""
+    logger = get_logger("swiftapi.config")
+    if settings.uploads.enabled and settings.uploads.max_bytes > settings.server.max_request_body_bytes:
+        logger.warning(
+            "config.upload_exceeds_body_limit",
+            upload_max_bytes=settings.uploads.max_bytes,
+            body_limit=settings.server.max_request_body_bytes,
+            hint="把 server.max_request_body_bytes 调到 >= uploads.max_bytes，否则大文件先被 413",
+        )
+
+
 def build_app(
     settings: Settings,
     *,
@@ -63,6 +75,7 @@ def build_app(
     （可行性验证发现的第一个 DX 问题：早期版本把 users 写死在工厂里。）
     """
     configure_logging(settings)
+    _warn_config_mismatches(settings)
     metrics.mark_info(version=__version__, env=settings.app.env.value)
 
     database = create_database(settings)

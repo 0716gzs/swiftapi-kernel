@@ -7,7 +7,12 @@ from __future__ import annotations
 
 settings = {
     "app": {"name": "__PROJECT__", "env": "dev"},
-    "server": {"host": "127.0.0.1", "port": 8001, "workers": 1},
+    "server": {
+        "host": "127.0.0.1",
+        "port": 8001,
+        "workers": 1,
+        "max_request_body_bytes": 6 * 1024 * 1024,  # 必须 >= uploads.max_bytes
+    },
     "database": {"url": "sqlite+aiosqlite:///./__PROJECT__.db"},
     "tenant": {"enabled": False},
     "admin": {"enabled": True},
@@ -16,6 +21,14 @@ settings = {
         "jwt_algorithm": "HS256",
         "jwt_private_key": "__PROJECT__-dev-secret-please-rotate-32",
         "allow_insecure": True,  # 生产必须 RS256
+    },
+    "uploads": {
+        "enabled": True,
+        "max_bytes": 5 * 1024 * 1024,
+        "max_parts": 10,
+        "allowed_types": ["image/png", "image/jpeg", "application/pdf"],
+        "streaming": True,
+        "scan_timeout_s": 5.0,
     },
     "outbound": {
         "allow_private": False,       # SSRF：默认禁止访问内网/元数据

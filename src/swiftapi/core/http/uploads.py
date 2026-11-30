@@ -19,8 +19,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from swiftapi.core.errors.base import PayloadTooLarge, UnsupportedMediaType
+from swiftapi.core.errors.base import PayloadTooLarge, UnsupportedMediaType, UploadRejected
 from swiftapi.core.http.multipart import is_multipart, read_multipart
+from swiftapi.core.http.multipart_stream import spool_multipart
 from swiftapi.core.http.request import Request
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -64,16 +65,68 @@ def _spool_path(directory: Path) -> Path:
 
 
 async def _finalize(
-    spool: Path, target: Path, digest: str, scanner: ScanHook | None
+    spool: Path,
+    target: Path,
+    digest: str,
+    scanner: ScanHook | None,
+    scan_timeout_s: float | None,
 ) -> None:
     """扫描 → 原子改名；任何异常都删掉临时文件。"""
     try:
         if scanner is not None:
-            await scanner(spool)
+            if scan_timeout_s is not None:
+                try:
+                    await asyncio.wait_for(scanner(spool), timeout=scan_timeout_s)
+                except TimeoutError as exc:
+                    raise UploadRejected(f"文件扫描超时（{scan_timeout_s}s）") from exc
+            else:
+                await scanner(spool)
         await asyncio.to_thread(spool.replace, target)
     except BaseException:
         await asyncio.to_thread(spool.unlink, missing_ok=True)
         raise
+
+
+async def _save_multipart_streaming(
+    request: Request,
+    *,
+    raw_type: str,
+    directory: Path,
+    max_bytes: int,
+    max_parts: int,
+    allowed_types: frozenset[str] | None,
+    randomize_name: bool,
+    field_name: str,
+    scanner: ScanHook | None,
+    scan_timeout_s: float | None,
+) -> StoredUpload:
+    streamed = await spool_multipart(
+        request.iter_chunks(max_bytes=max_bytes),
+        content_type=raw_type,
+        directory=directory,
+        max_part_bytes=max_bytes,
+        max_parts=max_parts,
+        want_field=field_name,
+    )
+    if streamed is None:
+        raise UnsupportedMediaType("multipart 中没有文件字段（用 file 或 x-filename 指定字段名）")
+
+    content_type = streamed.content_type.split(";")[0].strip().lower()
+    if allowed_types is not None and content_type not in allowed_types:
+        await asyncio.to_thread(streamed.path.unlink, missing_ok=True)
+        raise UnsupportedMediaType(f"不支持的文件类型: {content_type}")
+
+    original = safe_filename(streamed.filename)
+    stored_name = f"{uuid.uuid4().hex}{Path(original).suffix}" if randomize_name else original
+    target = _resolve_within(directory, directory / stored_name)
+    await _finalize(streamed.path, target, streamed.sha256, scanner, scan_timeout_s)
+    return StoredUpload(
+        path=target,
+        filename=original,
+        size=streamed.size,
+        content_type=content_type,
+        sha256=streamed.sha256,
+    )
 
 
 async def save_upload(
@@ -86,11 +139,30 @@ async def save_upload(
     randomize_name: bool = True,
     field_name: str = "x-filename",
     streaming: bool = True,
+    max_parts: int = 10,
     scanner: ScanHook | None = None,
+    scan_timeout_s: float | None = None,
 ) -> StoredUpload:
     """把上传落盘。默认流式写临时文件，`scanner` 通过后原子改名。"""
     raw_type = request.headers.get("content-type") or "application/octet-stream"
     multipart = is_multipart(raw_type)
+
+    directory = (root / tenant_slug) if tenant_slug else root
+    directory.mkdir(parents=True, exist_ok=True)
+
+    if multipart and streaming:
+        return await _save_multipart_streaming(
+            request,
+            raw_type=raw_type,
+            directory=directory,
+            max_bytes=max_bytes,
+            max_parts=max_parts,
+            allowed_types=allowed_types,
+            randomize_name=randomize_name,
+            field_name=field_name,
+            scanner=scanner,
+            scan_timeout_s=scan_timeout_s,
+        )
 
     if multipart:
         parts = await read_multipart(request, max_total_bytes=max_bytes, max_part_bytes=max_bytes)
@@ -110,8 +182,6 @@ async def save_upload(
         raise UnsupportedMediaType(f"不支持的文件类型: {content_type}")
 
     stored_name = f"{uuid.uuid4().hex}{Path(original).suffix}" if randomize_name else original
-    directory = (root / tenant_slug) if tenant_slug else root
-    directory.mkdir(parents=True, exist_ok=True)
     target = _resolve_within(directory, directory / stored_name)
     spool = _spool_path(directory)
 
@@ -143,7 +213,7 @@ async def save_upload(
         raise
 
     digest = hasher.hexdigest()
-    await _finalize(spool, target, digest, scanner)
+    await _finalize(spool, target, digest, scanner, scan_timeout_s)
     return StoredUpload(
         path=target, filename=original, size=size, content_type=content_type, sha256=digest
     )

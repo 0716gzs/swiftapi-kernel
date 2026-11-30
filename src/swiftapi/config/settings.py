@@ -261,6 +261,17 @@ class ObservabilitySettings(ConfigGroup):
         return value.upper() if isinstance(value, str) else value
 
 
+class UploadSettings(ConfigGroup):
+    """上传策略。`max_bytes` 不能超过 `server.max_request_body_bytes`，否则永远收不到。"""
+
+    enabled: bool = True
+    max_bytes: int = Field(default=10 * 1024 * 1024, ge=0)
+    max_parts: int = Field(default=10, ge=1, le=1000)
+    allowed_types: list[str] = Field(default_factory=list)
+    streaming: bool = True
+    scan_timeout_s: float = Field(default=5.0, gt=0, le=120)
+
+
 class OutboundSettings(ConfigGroup):
     """出站（SSRF 防护）默认策略。业务可构造 OutboundClient 覆盖。"""
 
@@ -342,6 +353,7 @@ class Settings(BaseSettings):
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     admin: AdminSettings = Field(default_factory=AdminSettings)
     outbound: OutboundSettings = Field(default_factory=OutboundSettings)
+    uploads: UploadSettings = Field(default_factory=UploadSettings)
     docs: DocsSettings = Field(default_factory=DocsSettings)
     features: FeatureSettings = Field(default_factory=FeatureSettings)
 

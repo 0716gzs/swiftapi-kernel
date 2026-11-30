@@ -284,6 +284,9 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 | 排序参数 | 列白名单 | 非法字段返回 422，不进入 SQL |
 | multipart | `save_upload()` 直接吃 | part 数/单 part/总量三重上限，文件名净化 |
 | 大文件 | `save_upload(streaming=True)` | 分块写临时文件，扫描通过才原子改名 |
+| 流式 multipart | 默认 | 边收边解析，boundary 跨 chunk 也安全 |
+| 配置一致性 | 启动告警 | `uploads.max_bytes > server.max_request_body_bytes` 会提示 |
+| 扫描超时 | `scan_timeout_s` | 超时按拒绝处理（422），不留临时文件 |
 | 病毒扫描 | `scanner=` 钩子 | 抛异常即拒绝（422 `UPLOAD_REJECTED`），不留残file |
 | 出站白名单 | `outbound.allowed_hosts` | 配置化，不用改代码 |
 | 审计防篡改 | `swiftapi audit verify` | 哈希链，改/删任意一行都能定位 |
