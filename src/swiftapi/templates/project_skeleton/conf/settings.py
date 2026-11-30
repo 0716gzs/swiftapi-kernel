@@ -17,6 +17,12 @@ settings = {
         "jwt_private_key": "__PROJECT__-dev-secret-please-rotate-32",
         "allow_insecure": True,  # 生产必须 RS256
     },
+    "outbound": {
+        "allow_private": False,       # SSRF：默认禁止访问内网/元数据
+        "allowed_hosts": [],          # 例：["api.stripe.com"]
+        "check_dns": True,
+        "timeout_s": 2.0,
+    },
     "observability": {
         "log_level": "INFO",
         "log_format": "console",      # 控制台人读；落盘始终 JSON

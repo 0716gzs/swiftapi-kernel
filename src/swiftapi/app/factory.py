@@ -25,6 +25,7 @@ from swiftapi.core.http.middleware import install_default_middlewares
 from swiftapi.core.messaging.factory import create_bus
 from swiftapi.core.observability import metrics
 from swiftapi.core.observability.logging import configure_logging
+from swiftapi.core.resilience.client import OutboundClient
 from swiftapi.core.security.jwt import JwtVerifier
 from swiftapi.core.tenant.catalog import StaticTenantCatalog
 from swiftapi.core.tenant.isolation import install_tenant_isolation
@@ -98,6 +99,7 @@ def build_app(
 
     app.state.settings = settings
     app.state.database = database
+    app.state.outbound = OutboundClient.from_settings(settings)
     app.state.container = container
     app.state.health = health
 

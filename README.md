@@ -282,6 +282,9 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 | 上传 | `save_upload()` | 文件名净化 + 随机名 + resolve 校验 + 大小/类型限制 |
 | 出站 | `OutboundClient` 默认禁内网 | 拦截 localhost/私网/链路本地/元数据/非 http(s) |
 | 排序参数 | 列白名单 | 非法字段返回 422，不进入 SQL |
+| multipart | `save_upload()` 直接吃 | part 数/单 part/总量三重上限，文件名净化 |
+| 出站白名单 | `outbound.allowed_hosts` | 配置化，不用改代码 |
+| 审计防篡改 | `swiftapi audit verify` | 哈希链，改/删任意一行都能定位 |
 
 完整报告：[docs/security/audit-2026-11-30.md](docs/security/audit-2026-11-30.md)。
 

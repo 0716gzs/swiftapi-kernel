@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import Integer, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from swiftapi.core.db.types import JSONType, ShortText, TZDateTime, UUIDType
+from swiftapi.core.observability.logging import get_logger
 from swiftapi.db import BaseModel
+
+logger = get_logger("swiftapi.audit")
+GENESIS = "0" * 64
 
 
 class AdminAudit(BaseModel):
@@ -25,6 +32,10 @@ class AdminAudit(BaseModel):
     object_id: Mapped[str] = mapped_column(ShortText(64))
     changes: Mapped[dict[str, Any]] = mapped_column(JSONType)
     trace_id: Mapped[str | None] = mapped_column(ShortText(64), default=None)
+    # 哈希链：篡改/删除任意一行都会断链（DBA 改库也能被发现）
+    seq: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    prev_hash: Mapped[str] = mapped_column(ShortText(64), default=GENESIS)
+    hash: Mapped[str] = mapped_column(ShortText(64), default="")
     created_at: Mapped[datetime] = mapped_column(
         TZDateTime, server_default=func.now(), nullable=False
     )
@@ -39,6 +50,17 @@ def diff_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any
     return changes
 
 
+def _digest(prev_hash: str, payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256((prev_hash + canonical).encode()).hexdigest()
+
+
+async def last_hash(session: AsyncSession) -> str:
+    stmt = select(AdminAudit.hash).order_by(AdminAudit.seq.desc()).limit(1)
+    value = (await session.execute(stmt)).scalar_one_or_none()
+    return value or GENESIS
+
+
 async def record(
     session: AsyncSession,
     *,
@@ -51,18 +73,80 @@ async def record(
 ) -> None:
     from uuid import uuid4
 
+    entry_id = uuid4()
+    prev = await last_hash(session)
+    next_seq = ((await session.execute(select(func.max(AdminAudit.seq)))).scalar() or 0) + 1
+    payload = {
+        "id": str(entry_id),
+        "actor_id": actor_id,
+        "action": action,
+        "model": model,
+        "object_id": object_id,
+        "changes": changes,
+        "trace_id": trace_id,
+        "seq": next_seq,
+    }
+    digest = _digest(prev, payload)
     session.add(
         AdminAudit(
-            id=uuid4(),
+            id=entry_id,
             actor_id=actor_id,
             action=action,
             model=model,
             object_id=object_id,
             changes=changes,
             trace_id=trace_id,
+            seq=next_seq,
+            prev_hash=prev,
+            hash=digest,
         )
     )
     await session.flush()
 
+    # 同时写一条结构化日志：外部日志管道是"防 DBA 改库"的唯一边界
+    logger.info("audit.write", **payload, prev_hash=prev, hash=digest)
 
-__all__ = ["AdminAudit", "diff_changes", "record"]
+
+@dataclass(frozen=True, slots=True)
+class ChainVerification:
+    ok: bool
+    checked: int
+    broken_at: str | None = None
+    reason: str = ""
+
+
+async def verify_chain(session: AsyncSession) -> ChainVerification:
+    """逐行重算哈希链；任何改动/删除都会让 `prev_hash` 对不上。"""
+    stmt = select(AdminAudit).order_by(AdminAudit.seq.asc())
+    rows = list((await session.execute(stmt)).scalars())
+
+    prev = GENESIS
+    for index, row in enumerate(rows):
+        payload = {
+            "id": str(row.id),
+            "actor_id": row.actor_id,
+            "action": row.action,
+            "model": row.model,
+            "object_id": row.object_id,
+            "changes": row.changes,
+            "trace_id": row.trace_id,
+            "seq": row.seq,
+        }
+        if row.prev_hash != prev:
+            return ChainVerification(False, index + 1, str(row.id), "prev_hash 与上一行不连续")
+        if row.hash != _digest(prev, payload):
+            return ChainVerification(False, index + 1, str(row.id), "内容与 hash 不匹配")
+        prev = row.hash
+
+    return ChainVerification(True, len(rows))
+
+
+__all__ = [
+    "GENESIS",
+    "AdminAudit",
+    "ChainVerification",
+    "diff_changes",
+    "last_hash",
+    "record",
+    "verify_chain",
+]

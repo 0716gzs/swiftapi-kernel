@@ -78,6 +78,9 @@ def build_lifespan(
             bus = getattr(app.state, "bus", None)
             if bus is not None:
                 await bus.close()
+            outbound = getattr(app.state, "outbound", None)
+            if outbound is not None:
+                await outbound.aclose()
             await container.aclose()
             logger.info(
                 "app.stopped",

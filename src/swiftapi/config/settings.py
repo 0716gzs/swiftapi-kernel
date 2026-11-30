@@ -29,7 +29,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, Settings
 
 from swiftapi.config.constants import SUPPORTED_DB_SCHEMES
 
-# Django 风格的"用户配置文件"入口：SWIFTAPI_SETTINGS_MODULE=myproject.settings
+# 风格的"用户配置文件"入口：SWIFTAPI_SETTINGS_MODULE=myproject.settings
 SETTINGS_MODULE_ENV = "SWIFTAPI_SETTINGS_MODULE"
 _active_module: str | None = None
 
@@ -261,6 +261,15 @@ class ObservabilitySettings(ConfigGroup):
         return value.upper() if isinstance(value, str) else value
 
 
+class OutboundSettings(ConfigGroup):
+    """出站（SSRF 防护）默认策略。业务可构造 OutboundClient 覆盖。"""
+
+    allow_private: bool = False
+    allowed_hosts: list[str] = Field(default_factory=list)
+    check_dns: bool = True
+    timeout_s: float = Field(default=2.0, gt=0, le=60)
+
+
 class AdminSettings(ConfigGroup):
     enabled: bool = False
     path: str = "/admin"
@@ -332,6 +341,7 @@ class Settings(BaseSettings):
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     admin: AdminSettings = Field(default_factory=AdminSettings)
+    outbound: OutboundSettings = Field(default_factory=OutboundSettings)
     docs: DocsSettings = Field(default_factory=DocsSettings)
     features: FeatureSettings = Field(default_factory=FeatureSettings)
 

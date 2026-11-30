@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -19,6 +19,9 @@ import httpx
 from swiftapi.core.resilience.bulkhead import Bulkhead
 from swiftapi.core.resilience.circuit_breaker import CircuitBreaker
 from swiftapi.core.resilience.retry import RetryPolicy, retry_async
+
+if TYPE_CHECKING:
+    from swiftapi.config.settings import Settings
 
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
 
@@ -86,6 +89,17 @@ class OutboundClient:
             verify=verify_tls,
             transport=transport,
             headers={"user-agent": "swiftapi-outbound/0.1"},
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> OutboundClient:
+        """按项目配置构造（`SWIFTAPI__OUTBOUND__*` 或 settings.py 的 outbound 段）。"""
+        cfg = settings.outbound
+        return cls(
+            timeout_s=cfg.timeout_s,
+            allow_private=cfg.allow_private,
+            allowed_hosts=tuple(cfg.allowed_hosts) or None,
+            check_dns=cfg.check_dns,
         )
 
     async def _candidate_ips(self, host: str, port: int) -> set[str]:

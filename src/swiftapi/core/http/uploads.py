@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from swiftapi.core.errors.base import PayloadTooLarge, UnsupportedMediaType
+from swiftapi.core.http.multipart import is_multipart, read_multipart
 from swiftapi.core.http.request import Request
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -61,15 +62,26 @@ async def save_upload(
     field_name: str = "x-filename",
 ) -> StoredUpload:
     """把请求体落盘。默认用随机文件名，原始名只用于展示。"""
-    content_type = (request.headers.get("content-type") or "application/octet-stream").split(";")[0].strip().lower()
+    raw_type = request.headers.get("content-type") or "application/octet-stream"
+
+    if is_multipart(raw_type):
+        parts = await read_multipart(request, max_total_bytes=max_bytes, max_part_bytes=max_bytes)
+        selected = [part for part in parts if not field_name or part.field in {field_name, "file"}]
+        if not selected:
+            raise UnsupportedMediaType("multipart 中没有文件字段（用 file 或 x-filename 指定字段名）")
+        part = selected[0]
+        body = part.content
+        content_type = part.content_type.split(";")[0].strip().lower()
+        original = safe_filename(part.filename)
+    else:
+        content_type = raw_type.split(";")[0].strip().lower()
+        body = await request.body()
+        original = safe_filename(request.headers.get(field_name))
+
     if allowed_types is not None and content_type not in allowed_types:
         raise UnsupportedMediaType(f"不支持的文件类型: {content_type}")
-
-    body = await request.body()
     if len(body) > max_bytes:
         raise PayloadTooLarge(f"文件超过上限 {max_bytes} 字节")
-
-    original = safe_filename(request.headers.get(field_name))
     stored_name = f"{uuid.uuid4().hex}{Path(original).suffix}" if randomize_name else original
 
     directory = (root / tenant_slug) if tenant_slug else root
