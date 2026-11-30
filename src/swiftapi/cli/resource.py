@@ -20,6 +20,13 @@ resource_app = typer.Typer(help="生成 CRUD 资源（model/schema/service/route
 console = Console()
 
 
+def _render_variant(content: str, *, idempotency: bool) -> str:
+    """保留所需分支，丢弃另一分支与所有标记行。"""
+    drop = "plain" if idempotency else "idempotency"
+    content = re.sub(rf"[ \t]*# <{drop}>.*?# </{drop}>\n", "", content, flags=re.S)
+    return re.sub(r"[ \t]*# </?(idempotency|plain)>[^\n]*\n", "", content)
+
+
 def _camel(name: str) -> str:
     return "".join(part.capitalize() for part in re.split(r"[_\-\s]+", name) if part)
 
@@ -118,8 +125,12 @@ class ${model}Service:
 
     async def create(self, payload: ${model}Create, *, tenant_id: UUID) -> ${model}:
         async with self.uow:
-            row = await self.crud.create(self.uow.session, payload.model_dump(), tenant_id=tenant_id)
-            await emit(self.uow.session, CREATED, {"id": str(row.id)}, tenant_id=tenant_id)
+            return await self.create_in_session(self.uow.session, payload, tenant_id=tenant_id)
+
+    async def create_in_session(self, session, payload: ${model}Create, *, tenant_id: UUID) -> ${model}:
+        """与幂等记录同事务写入（外部不要 commit）。"""
+        row = await self.crud.create(session, payload.model_dump(), tenant_id=tenant_id)
+        await emit(session, CREATED, {"id": str(row.id)}, tenant_id=tenant_id)
         return row
 
     async def list(
@@ -163,7 +174,20 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
+from typing import Any
+
 from swiftapi.core.http import Depends, Query, Router
+
+# <idempotency>
+from swiftapi.core.http import Request
+from swiftapi.core.http.idempotency import HEADER as IDEMPOTENCY_HEADER
+from swiftapi.core.http.idempotency import (
+    hash_payload,
+    load_replay,
+    remember,
+    replay_response,
+)
+# </idempotency>
 from swiftapi.core.http.pagination import Page, to_page
 from swiftapi.core.security.principal import Principal, require_permission
 from swiftapi.core.tenant.context import current_tenant_id
@@ -172,6 +196,7 @@ from ${project}.resources.${name}.schemas import ${model}Create, ${model}Out, ${
 from ${project}.resources.${name}.service import ${model}Service
 
 router = Router(prefix="/${prefix}", tags=("${prefix}",))
+ENDPOINT = "POST /${prefix}"
 
 Uow = Annotated[UnitOfWork, Depends("uow")]
 
@@ -180,14 +205,63 @@ def _service(uow: Uow) -> ${model}Service:
     return ${model}Service(uow)
 
 
+# <idempotency>
+@router.post("", summary="创建${title}", status_code=201, response_model=${model}Out)
+async def create(
+    payload: ${model}Create,
+    request: Request,
+    uow: Uow,
+    principal: Annotated[Principal, Depends(require_permission("${project}:write"))],
+) -> Any:
+    """支持 Idempotency-Key：同 key 同体重放，同 key 异体 409。"""
+    tenant_id = current_tenant_id()
+    key = request.headers.get(IDEMPOTENCY_HEADER)
+    service = _service(uow)
+
+    async with uow:
+        fingerprint = hash_payload(payload) if key else ""
+        if key:
+            replay = await load_replay(
+                uow.session,
+                tenant_id=tenant_id,
+                key=key,
+                endpoint=ENDPOINT,
+                request_hash=fingerprint,
+            )
+            if replay is not None:
+                return replay_response(replay)
+
+        row = await service.create_in_session(uow.session, payload, tenant_id=tenant_id)
+        result = ${model}Out.model_validate(row)
+
+        if key:
+            await remember(
+                uow.session,
+                tenant_id=tenant_id,
+                key=key,
+                endpoint=ENDPOINT,
+                request_hash=fingerprint,
+                status_code=201,
+                body=result.model_dump(mode="json"),
+            )
+
+    return result
+# </idempotency>
+
+# <plain>
 @router.post("", summary="创建${title}", status_code=201, response_model=${model}Out)
 async def create(
     payload: ${model}Create,
     uow: Uow,
     principal: Annotated[Principal, Depends(require_permission("${project}:write"))],
 ) -> ${model}Out:
-    row = await _service(uow).create(payload, tenant_id=current_tenant_id())
-    return ${model}Out.model_validate(row)
+    async with uow:
+        row = await _service(uow).create_in_session(
+            uow.session, payload, tenant_id=current_tenant_id()
+        )
+        result = ${model}Out.model_validate(row)
+    return result
+# </plain>
 
 
 @router.get("", summary="${title}列表", response_model=Page[${model}Out])
@@ -303,8 +377,18 @@ async def _prepare(tmp_path: Path):
     return app
 
 
-async def _request(app, method: str, path: str, *, json_body=None, role: str = "agent", tenant: str = "acme"):
+async def _request(
+    app,
+    method: str,
+    path: str,
+    *,
+    json_body=None,
+    role: str = "agent",
+    tenant: str = "acme",
+    extra_headers: dict[str, str] | None = None,
+):
     headers = {"authorization": f"Bearer {_token(role, tenant)}"}
+    headers.update(extra_headers or {})
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -333,6 +417,33 @@ def test_crud_roundtrip(tmp_path: Path) -> None:
         assert deleted.status_code == 204
 
     asyncio.run(scenario())
+
+
+# <idempotency>
+def test_idempotent_replay(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        app = await _prepare(tmp_path)
+        headers = {"idempotency-key": "order-once-1"}
+
+        first = await _request(app, "POST", BASE, json_body={"name": "once"}, extra_headers=headers)
+        assert first.status_code == 201
+
+        second = await _request(app, "POST", BASE, json_body={"name": "once"}, extra_headers=headers)
+        assert second.status_code == 201
+        assert second.headers.get("idempotent-replayed") == "true"
+        assert second.json()["id"] == first.json()["id"]
+
+        conflict = await _request(
+            app, "POST", BASE, json_body={"name": "different"}, extra_headers=headers
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+        listed = await _request(app, "GET", BASE)
+        assert listed.json()["total"] == 1, "重复提交不得产生第二条记录"
+
+    asyncio.run(scenario())
+# </idempotency>
 
 
 def test_cross_tenant_is_404(tmp_path: Path) -> None:
@@ -366,6 +477,9 @@ def create_resource(
     path: Path = typer.Option(Path("."), "--path", "-p", help="项目所在父目录"),
     prefix: str = typer.Option("", "--prefix", help="URL 前缀，默认 <name>s"),
     dry_run: bool = typer.Option(False, "--dry-run", help="只打印文件名"),
+    idempotency: bool = typer.Option(
+        True, "--idempotency/--no-idempotency", help="POST 是否支持 Idempotency-Key"
+    ),
 ) -> None:
     """生成 model / schemas / service / router / test_api 五件套。"""
     project_dir = Path(path) / project
@@ -393,9 +507,9 @@ def create_resource(
 
     package_dir.mkdir(parents=True)
     for filename, template in FILES.items():
-        (package_dir / filename).write_text(
-            string.Template(template).substitute(**context), encoding="utf-8"
-        )
+        content = string.Template(template).substitute(**context)
+        content = _render_variant(content, idempotency=idempotency)
+        (package_dir / filename).write_text(content, encoding="utf-8")
 
     check = subprocess.run(
         [sys.executable, "-m", "compileall", "-q", str(package_dir)],

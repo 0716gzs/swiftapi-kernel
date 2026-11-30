@@ -119,6 +119,7 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 | 能生成 | 不能生成（必须人写） |
 |---|---|
 | 标准 CRUD：增删改查 + 分页 + 软删 + 乐观锁 | 业务规则：状态机、审批流、计价、配额 |
+| POST 幂等：`Idempotency-Key` 重放 + 409 冲突 | 分布式事务的跨服务幂等编排 |
 | 事件发射（created / updated / deleted） | 跨聚合事务、Saga 补偿 |
 | 测试骨架：CRUD 往返 + 跨租户 404 | 边界用例：并发、超时、幂等重放 |
 | 迁移文件（目标结构快照） | 数据回填、存量数据修复 |
@@ -137,6 +138,7 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 | 6 | 每个接口必须声明 `response_model` | 契约即文档，也是白名单 | 评审打回 |
 | 7 | 新表必须走迁移，禁止 `create_all()` | 生产结构不可控 | CI 阻断 |
 | 8 | 新接口至少一个 happy path + 一个权限/租户边界测试 | 隔离问题只在测试里能拦住 | 覆盖率门禁 |
+| 11 | 所有 POST/PATCH 必须支持 `Idempotency-Key`（生成的资源已内置） | 网络重试/用户双击会造成重复写入 | 重放测试红 |
 | 9 | 不引入 Web 框架（fastapi/starlette/flask/django） | 内核自研，错误契约统一 | ruff `banned-api` 阻断 |
 | 10 | 配置只从 `Settings` 读，禁止 `os.getenv` | 配置分散 = 线上不可解释 | 评审打回 |
 
@@ -146,6 +148,7 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 |---|---|
 | 起项目 | `swiftapi new project <name> --path <dir>` |
 | 加 CRUD | `swiftapi new resource <entity> --project <pkg> --path <dir>` |
+| 关闭幂等 | `swiftapi new resource <entity> --project <pkg> --no-idempotency` |
 | 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix]` |
 | 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
 | 执行迁移 | `swiftapi db upgrade --dir migrations [--dry-run] [--allow-destructive]` |

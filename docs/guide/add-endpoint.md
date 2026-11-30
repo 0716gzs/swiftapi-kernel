@@ -74,6 +74,19 @@ pytest demo/resources/order/test_api.py -q     # 2 passed
 需要加字段：改 `model.py` 和 `schemas.py`，再 `swiftapi db revision`。
 需要换实体名/前缀：`--prefix shipments`。
 
+### 幂等（默认开启）
+
+生成的 POST 支持 `Idempotency-Key`：
+
+```bash
+curl -X POST localhost:8000/api/v1/orders -H "Idempotency-Key: k-1" -d '{"name":"x"}'
+# 第二次同 key 同体 → 201 + Idempotent-Replayed: true（返回首次响应）
+# 同 key 不同体 → 409 IDEMPOTENCY_KEY_REUSED
+```
+
+实现要点：幂等记录与业务写入**同一个事务**（`create_in_session`），不会出现"业务成功但没记住 key"。
+不需要时：`swiftapi new resource order --no-idempotency`。
+
 ## 方式二：手工加文件（同样的约定）
 
 在 `demo/endpoints/` 下新建 `.py`，定义模块级 `router = Router(...)` 即可。

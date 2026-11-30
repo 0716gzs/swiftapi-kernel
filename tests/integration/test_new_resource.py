@@ -27,6 +27,7 @@ def test_generated_resource_has_passing_tests(tmp_path) -> None:
     assert created.returncode == 0, created.stderr
 
     package = tmp_path / "shop" / "resources" / "order"
+    assert "idempotency" in (package / "router.py").read_text()
     assert {path.name for path in package.iterdir()} >= {
         "model.py",
         "schemas.py",
@@ -34,6 +35,37 @@ def test_generated_resource_has_passing_tests(tmp_path) -> None:
         "router.py",
         "test_api.py",
     }
+
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    result = _run(
+        ["pytest", "shop/resources/order/test_api.py", "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 passed" in result.stdout
+
+
+def test_generated_resource_without_idempotency(tmp_path) -> None:
+    assert _run(["swiftapi.cli.main", "new", "project", "shop", "--path", str(tmp_path)]).returncode == 0
+    created = _run(
+        [
+            "swiftapi.cli.main",
+            "new",
+            "resource",
+            "order",
+            "--project",
+            "shop",
+            "--path",
+            str(tmp_path),
+            "--no-idempotency",
+        ]
+    )
+    assert created.returncode == 0, created.stderr
+
+    router = (tmp_path / "shop" / "resources" / "order" / "router.py").read_text()
+    assert "idempotency" not in router
+    assert "<plain>" not in router and "<idempotency>" not in router
 
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     result = _run(

@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 from swiftapi.core.admin.audit import AdminAudit
+from swiftapi.core.http.idempotency import IdempotencyKey
 from swiftapi.core.messaging.idempotency import ProcessedEvent
 from swiftapi.core.messaging.outbox import OutboxMessage
 
-__all__ = ["AdminAudit", "OutboxMessage", "ProcessedEvent"]
+__all__ = ["AdminAudit", "IdempotencyKey", "OutboxMessage", "ProcessedEvent"]
