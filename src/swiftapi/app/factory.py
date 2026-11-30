@@ -14,13 +14,13 @@ from swiftapi.config.settings import Settings, SettingsError, load_settings
 from swiftapi.core.admin.registry import AdminModel, AdminRegistry
 from swiftapi.core.admin.views import build_admin_router
 from swiftapi.core.cache.factory import create_cache
-from swiftapi.core.container import Container, Provider, RequestScope, Scope
+from swiftapi.core.container import Container, Provider, Scope
 from swiftapi.core.db.engine import Database, create_database, ping
 from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.db.unit_of_work import UnitOfWork
 from swiftapi.core.docs.router import build_docs_router
 from swiftapi.core.errors.handlers import register_exception_handlers
-from swiftapi.core.http import App
+from swiftapi.core.http import App, Router
 from swiftapi.core.http.middleware import install_default_middlewares
 from swiftapi.core.messaging.factory import create_bus
 from swiftapi.core.observability import metrics
@@ -35,12 +35,10 @@ from swiftapi.modules.users.schema.user import UserUpdate
 from swiftapi.version import __version__
 
 
-def build_container(settings: Settings) -> Container:
-    """注册内核级 provider。业务模块的自有 provider 在 P3 由模块自己注册。"""
+def build_container(settings: Settings, database: Database) -> Container:
+    """注册内核级 provider。业务模块的自有 provider 由应用自己注册。"""
     container = Container()
     container.register_value("settings", settings)
-
-    database = create_database(settings)
     container.register_value("database", database)
 
     async def _make_uow(database: Database) -> UnitOfWork:
@@ -52,11 +50,22 @@ def build_container(settings: Settings) -> Container:
     return container
 
 
-def build_app(settings: Settings) -> App:
+def build_app(
+    settings: Settings,
+    *,
+    extra_routers: tuple[Router, ...] = (),
+    include_builtin_modules: bool = True,
+) -> App:
+    """装配应用。
+
+    真实项目通常不需要内置示例模块：`include_users=False` + `extra_routers=(...)`。
+    （可行性验证发现的第一个 DX 问题：早期版本把 users 写死在工厂里。）
+    """
     configure_logging(settings)
     metrics.mark_info(version=__version__, env=settings.app.env.value)
 
-    container = build_container(settings)
+    database = create_database(settings)
+    container = build_container(settings, database)
     health = HealthRegistry(timeout_s=1.0, cache_ttl_s=5.0)
 
     async def _check_settings() -> None:
@@ -67,12 +76,8 @@ def build_app(settings: Settings) -> App:
         if "settings" not in container:
             raise RuntimeError("容器缺少 settings")
 
-    database = container.provider("database")  # 仅为类型/存在性校验，实际解析在启动时
-    del database
-
     async def _check_database() -> None:
-        db = await container.resolve("database", RequestScope())
-        await ping(db)
+        await ping(database)
 
     health.register("settings", _check_settings)
     health.register("container", _check_container)
@@ -92,6 +97,7 @@ def build_app(settings: Settings) -> App:
     )
 
     app.state.settings = settings
+    app.state.database = database
     app.state.container = container
     app.state.health = health
 
@@ -122,11 +128,14 @@ def build_app(settings: Settings) -> App:
     install_tenant_isolation()
     register_exception_handlers(app)
     app.include_router(build_system_router(settings, health))
-    app.include_router(users_router, prefix="/api/v1")
+    if include_builtin_modules:
+        app.include_router(users_router, prefix="/api/v1")
+    for router in extra_routers:
+        app.include_router(router, prefix="/api/v1")
     if settings.docs.enabled:
         app.include_router(build_docs_router(settings.docs, app.openapi))
 
-    if settings.admin.enabled:
+    if settings.admin.enabled and include_builtin_modules:
         registry = AdminRegistry()
         registry.register(
             AdminModel(

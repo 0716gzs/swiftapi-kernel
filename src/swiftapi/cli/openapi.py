@@ -8,7 +8,6 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from swiftapi.app.factory import create_app
 from swiftapi.config.settings import SettingsError, load_settings
 from swiftapi.core.docs.tsgen import generate_typescript
 
@@ -22,6 +21,8 @@ def export_spec(
     settings: str | None = typer.Option(None, "--settings", "-s"),
 ) -> None:
     """导出 openapi.json（提交到仓库，PR 可 diff）。"""
+    from swiftapi.app.factory import create_app
+
     try:
         app = create_app(load_settings(settings))
     except SettingsError as exc:
@@ -37,6 +38,8 @@ def export_typescript(
     settings: str | None = typer.Option(None, "--settings", "-s"),
 ) -> None:
     """生成 TypeScript 类型（前端直接 import）。"""
+    from swiftapi.app.factory import create_app
+
     try:
         app = create_app(load_settings(settings))
     except SettingsError as exc:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, TypeAdapter
@@ -20,12 +21,19 @@ if TYPE_CHECKING:  # pragma: no cover
 _REF = "#/components/schemas/{model}"
 
 
+def schema_name(model: type[BaseModel]) -> str:
+    """泛型别名（Page[Item]）不能直接作为 $ref 名字：清洗成 Page_Item_。"""
+    raw = getattr(model, "__name__", "Model")
+    return re.sub(r"[^A-Za-z0-9_]", "_", raw).strip("_") or "Model"
+
+
 def _register_schema(model: type[BaseModel], components: dict[str, Any]) -> dict[str, str]:
     schema = model.model_json_schema(ref_template=_REF)
     defs = schema.pop("$defs", {})
     components["schemas"].update(defs)
-    components["schemas"][model.__name__] = schema
-    return {"$ref": _REF.format(model=model.__name__)}
+    name = schema_name(model)
+    components["schemas"][name] = schema
+    return {"$ref": _REF.format(model=name)}
 
 
 def _field_schema(annotation: Any, components: dict[str, Any]) -> dict[str, Any]:

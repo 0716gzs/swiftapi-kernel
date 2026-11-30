@@ -329,6 +329,16 @@ tests/
 
 ---
 
+## 用框架写一个真实项目（可行性验证）
+
+`examples/helpdesk`（工单系统，8 文件 / ~420 行）覆盖：租户表 + 平台表、五层结构、Outbox 事件、后台、文档、迁移。
+
+```bash
+pytest tests/e2e -q        # 8 步完整旅程
+```
+
+验证报告与发现的 6 个真实问题：[docs/ops/feasibility-helpdesk.md](docs/ops/feasibility-helpdesk.md)
+
 ## 实测与定容（k6，2026-11-29）
 
 ```

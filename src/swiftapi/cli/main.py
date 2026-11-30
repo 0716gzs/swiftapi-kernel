@@ -6,6 +6,7 @@ CLI 只做"人要看的事"，不承担任何业务逻辑，也不连接数据�
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import typer
@@ -29,6 +30,10 @@ app.add_typer(db_app, name="db")
 app.add_typer(openapi_app, name="openapi")
 
 console = Console()
+
+# 与 Django 的 manage.py 一致：CLI 以"当前目录"为项目根
+if os.getcwd() not in sys.path:
+    sys.path.insert(0, os.getcwd())
 
 
 def _load_or_exit(settings_module: str | None = None) -> object:
@@ -61,9 +66,10 @@ def check(
 ) -> None:
     """启动自检：配置校验 + 依赖图校验（不连接任何外部服务）。"""
     from swiftapi.app.factory import build_container
+    from swiftapi.core.db.engine import create_database
 
     settings_obj = _load_or_exit(settings)
-    container = build_container(settings_obj)  # type: ignore[arg-type]
+    container = build_container(settings_obj, create_database(settings_obj))  # type: ignore[arg-type]
 
     table = Table(title="启动自检")
     table.add_column("检查项")

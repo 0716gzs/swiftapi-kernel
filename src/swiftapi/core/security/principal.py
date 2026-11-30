@@ -20,6 +20,11 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 }
 
 
+def register_role(role: str, permissions: frozenset[str]) -> None:
+    """应用可以扩展自己的角色（内核只内置 admin/member 两种）。"""
+    ROLE_PERMISSIONS[role] = permissions
+
+
 @dataclass(frozen=True, slots=True)
 class Principal:
     subject: UUID
@@ -54,4 +59,10 @@ def require_permission(permission: str) -> Callable[[Request], Principal]:
     return dependency
 
 
-__all__ = ["ROLE_PERMISSIONS", "Principal", "current_principal", "require_permission"]
+__all__ = [
+    "ROLE_PERMISSIONS",
+    "Principal",
+    "current_principal",
+    "register_role",
+    "require_permission",
+]
