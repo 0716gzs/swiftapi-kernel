@@ -230,6 +230,14 @@ class ObservabilitySettings(ConfigGroup):
     # SQL 日志（公共能力）：把执行过的 SQL + 耗时写进 logs/sql.log
     log_sql: bool = False
     log_sql_max_chars: int = Field(default=2000, ge=100)
+    # 归档：每 N 天把 logs/ 下的日志压成一个 zip 存到 log_archive_dir，然后删除原文件
+    log_archive_enabled: bool = False
+    log_archive_dir: str = "logs/archive"
+    log_archive_interval_days: int = Field(default=7, ge=1, le=365)
+    # 请求体采样日志（默认关；开启时按比例采样并脱敏）
+    log_request_body: bool = False
+    log_request_body_sample_ratio: float = Field(default=0.05, ge=0.0, le=1.0)
+    log_request_body_max_chars: int = Field(default=2000, ge=100)
     otel_enabled: bool = False
     otlp_endpoint: str | None = None
     trace_sample_ratio: float = Field(default=0.1, ge=0.0, le=1.0)

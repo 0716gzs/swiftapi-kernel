@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from swiftapi.cli.db import db_app
+from swiftapi.cli.logs import logs_app
 from swiftapi.cli.new import new_app
 from swiftapi.cli.openapi import openapi_app
 from swiftapi.cli.scaffold import scaffold_app
@@ -34,6 +35,7 @@ app.add_typer(db_app, name="db")
 app.add_typer(openapi_app, name="openapi")
 app.add_typer(new_app, name="new")
 app.add_typer(scaffold_app)
+app.add_typer(logs_app, name="logs")
 
 console = Console()
 

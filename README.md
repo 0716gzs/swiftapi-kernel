@@ -300,6 +300,19 @@ jq 'select(.duration_ms>100)' logs/sql.log   # 慢 SQL（阈值自行调整）
 
 轮转按大小（默认 10MB × 5 份），目录不可写时自动退回控制台、不影响服务启动。
 
+**归档**：每 `log_archive_interval_days`（默认 7）天把 `logs/*.log*` 压成
+`<log_archive_dir>/YYYYmmddHHMMSS.zip`，成功后删除原文件，状态记在 `logs/.last_archive`。
+
+```bash
+swiftapi logs status            # 看目录/上次归档/是否到期
+swiftapi logs archive           # 到期才执行
+swiftapi logs archive --force   # 立即归档
+```
+
+**请求体采样**（`log_request_body`，默认关）：按比例采样，落盘前脱敏
+（`password/token/email/phone/id_card` 等字段整体替换，手机号/身份证/邮箱走正则），
+超过 `log_request_body_max_chars` 截断并标 `truncated`。
+
 - `request_id` / `trace_id` 贯穿：接受 W3C `traceparent`，无则生成，响应头回写；
 - 结构化 JSON 日志，字段固定（`method/path/route/status/duration_ms/trace_id/request_id`）；
 - Prometheus RED 指标，`route` 标签用**路由模板**（避免用户 ID 打爆基数）；

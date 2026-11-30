@@ -113,6 +113,20 @@ async def test_body_default_limit_not_required(client: httpx.AsyncClient) -> Non
     assert response.json()["limit"] == 5
 
 
+async def test_dict_annotation_is_treated_as_body() -> None:
+    app = App(title="dict-body", version="0", openapi_url="")
+
+    @app.post("/raw")
+    async def raw(payload: dict) -> dict[str, object]:
+        return {"keys": sorted(payload)}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/raw", json={"b": 1, "a": 2})
+    assert response.status_code == 200
+    assert response.json() == {"keys": ["a", "b"]}
+
+
 async def test_body_marker_explicit() -> None:
     app = App(title="body", version="0", openapi_url="")
     register_exception_handlers(app)

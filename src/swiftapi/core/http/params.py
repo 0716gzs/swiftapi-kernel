@@ -162,7 +162,7 @@ def build_plan(handler: Callable[..., Any]) -> list[Binding]:
         alias = (marker.alias if marker else None) or name
 
         if kind is None:
-            if _is_model(annotation):
+            if _is_model(annotation) or annotation in {dict, list}:
                 kind = "body"
             elif default is inspect.Parameter.empty:
                 kind = "query"

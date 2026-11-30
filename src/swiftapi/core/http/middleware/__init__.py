@@ -18,6 +18,7 @@ from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
 from swiftapi.core.http.middleware.auth import AuthMiddleware
 from swiftapi.core.http.middleware.body_limit import BodyLimitMiddleware
 from swiftapi.core.http.middleware.rate_limit import RateLimitMiddleware
+from swiftapi.core.http.middleware.request_body import RequestBodyLogMiddleware
 from swiftapi.core.http.middleware.request_id import RequestIDMiddleware
 from swiftapi.core.http.middleware.security_headers import SecurityHeadersMiddleware
 from swiftapi.core.http.middleware.tenant import TenantMiddleware
@@ -32,6 +33,7 @@ __all__ = [
     "BodyLimitMiddleware",
     "CORSMiddleware",
     "RateLimitMiddleware",
+    "RequestBodyLogMiddleware",
     "RequestIDMiddleware",
     "SecurityHeadersMiddleware",
     "TenantMiddleware",
@@ -48,6 +50,8 @@ def install_default_middlewares(
     auth_verifier: object | None = None,
     rate_limit_cache: object | None = None,
 ) -> None:
+    if settings.observability.log_request_body:
+        app.add_middleware(RequestBodyLogMiddleware, settings=settings)
     app.add_middleware(AccessLogMiddleware, enabled=settings.server.access_log)
     app.add_middleware(TimingMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.server.max_request_body_bytes)

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING
 from swiftapi.config.settings import Settings
 from swiftapi.core.container import Container, RequestScope
 from swiftapi.core.db.health import HealthRegistry
+from swiftapi.core.observability.archive import LogArchiver
 from swiftapi.core.observability.logging import get_logger
 from swiftapi.version import __version__
 
@@ -46,9 +49,20 @@ def build_lifespan(
             env=settings.app.env.value,
             config=settings.redacted_summary(),
         )
+        archive_task: asyncio.Task[None] | None = None
+        if settings.observability.log_archive_enabled:
+            archiver = LogArchiver(settings)
+            # 启动时先补一次（上次停机错过的周期），再按周期后台跑
+            await asyncio.to_thread(archiver.archive_if_due)
+            archive_task = asyncio.create_task(_archive_loop(archiver))
+
         try:
             yield
         finally:
+            if archive_task is not None:
+                archive_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await archive_task
             # 3) 优雅停机：先摘流量 → 等在飞请求 → 释放资源
             drain_started = time.monotonic()
             app.begin_drain()
@@ -72,3 +86,11 @@ def build_lifespan(
             )
 
     return lifespan
+
+
+async def _archive_loop(archiver: LogArchiver) -> None:
+    """按 `log_archive_interval_days` 周期归档；异常只记日志，不退出循环。"""
+    interval = archiver.interval.total_seconds()
+    while True:
+        await asyncio.sleep(interval)
+        await asyncio.to_thread(archiver.archive_if_due)

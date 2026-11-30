@@ -26,5 +26,12 @@ settings = {
         "log_backup_count": 5,
         "log_sql": True,              # 执行过的 SQL 落到 logs/sql.log（不含参数值）
         "log_sql_max_chars": 2000,
+        # 每 7 天把 logs/ 压缩到 logs/archive/YYYYmmddHHMMSS.zip，然后清空原日志
+        "log_archive_enabled": True,
+        "log_archive_dir": "logs/archive",
+        "log_archive_interval_days": 7,
+        # 请求体采样日志（默认 5%，落盘前脱敏）
+        "log_request_body": True,
+        "log_request_body_sample_ratio": 0.05,
     },
 }
