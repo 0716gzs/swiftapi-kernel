@@ -150,19 +150,22 @@ def build_app(
     if settings.docs.enabled:
         app.include_router(build_docs_router(settings.docs, app.openapi))
 
-    if settings.admin.enabled and include_builtin_modules:
+    # 后台只要 enabled 就挂载：模型由项目通过 app.state.admin_registry 注册。
+    # （内置 users 只在 include_builtin_modules=True 时自动注册，避免示例模块污染真实项目）
+    if settings.admin.enabled:
         registry = AdminRegistry()
-        registry.register(
-            AdminModel(
-                slug="users",
-                model=User,
-                form_schema=UserUpdate,
-                list_fields=("id", "email", "display_name", "status"),
-                search_field="email",
+        if include_builtin_modules:
+            registry.register(
+                AdminModel(
+                    slug="users",
+                    model=User,
+                    form_schema=UserUpdate,
+                    list_fields=("id", "email", "display_name", "status"),
+                    search_field="email",
+                )
             )
-        )
         app.state.admin_registry = registry
-        app.include_router(build_admin_router(settings, registry))
+        app.include_router(build_admin_router(settings, registry, health=health))
     return app
 
 

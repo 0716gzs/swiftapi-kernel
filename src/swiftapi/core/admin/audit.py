@@ -51,7 +51,9 @@ def diff_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any
 
 
 def _digest(prev_hash: str, payload: dict[str, Any]) -> str:
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
     return hashlib.sha256((prev_hash + canonical).encode()).hexdigest()
 
 

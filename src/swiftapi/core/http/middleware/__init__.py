@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from swiftapi.config.environments import is_production
 from swiftapi.config.settings import Settings
+from swiftapi.core.admin.session import AdminSessionCodec
 from swiftapi.core.http.cors import CORSMiddleware
 from swiftapi.core.http.middleware.access_log import AccessLogMiddleware
 from swiftapi.core.http.middleware.auth import AuthMiddleware
@@ -70,6 +71,12 @@ def install_default_middlewares(
         app.add_middleware(
             TenantMiddleware, settings=settings, resolver=tenant_resolver
         )
-    if auth_verifier is not None:
-        app.add_middleware(AuthMiddleware, verifier=auth_verifier)
+    if auth_verifier is not None or settings.admin.enabled:
+        codec = AdminSessionCodec(settings) if settings.admin.enabled else None
+        app.add_middleware(
+            AuthMiddleware,
+            verifier=auth_verifier,
+            admin_codec=codec,
+            admin_path=settings.admin.path,
+        )
     app.add_middleware(RequestIDMiddleware)

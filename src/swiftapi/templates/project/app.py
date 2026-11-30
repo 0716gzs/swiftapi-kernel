@@ -8,15 +8,14 @@ from __future__ import annotations
 from __PROJECT__ import models  # noqa: F401 - 注册模型
 from __PROJECT__.api import router as tickets_router
 from __PROJECT__.endpoints import load_routers
-from __PROJECT__.resources import load_routers as load_resource_routers
 from __PROJECT__.events import register_consumer
 from __PROJECT__.models import Ticket
+from __PROJECT__.resources import load_routers as load_resource_routers
 from __PROJECT__.schemas import TicketUpdate
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings, load_settings
-from swiftapi.core.admin.registry import AdminModel, AdminRegistry
-from swiftapi.core.admin.views import build_admin_router
+from swiftapi.core.admin.registry import AdminModel
 from swiftapi.core.http import App
 from swiftapi.core.security.principal import register_role
 
@@ -41,9 +40,9 @@ def create_app(settings: Settings | None = None) -> App:
     # 事件消费者：Outbox → 中继 → 审计表
     register_consumer(app.state.bus, app.state.database.session_factory)
 
-    # 管理后台：注册自己的模型
+    # 管理后台：build_app 已挂好路由（admin.enabled），这里只注册模型
     if resolved.admin.enabled:
-        registry = AdminRegistry()
+        registry = app.state.admin_registry
         registry.register(
             AdminModel(
                 slug="tickets",
@@ -53,7 +52,5 @@ def create_app(settings: Settings | None = None) -> App:
                 search_field="subject",
             )
         )
-        app.state.admin_registry = registry
-        app.include_router(build_admin_router(resolved, registry))
 
     return app

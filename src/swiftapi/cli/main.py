@@ -15,6 +15,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from swiftapi.cli.admin import admin_app
 from swiftapi.cli.audit import audit_app
 from swiftapi.cli.db import db_app
 from swiftapi.cli.logs import logs_app
@@ -38,6 +39,7 @@ app.add_typer(new_app, name="new")
 app.add_typer(scaffold_app)
 app.add_typer(logs_app, name="logs")
 app.add_typer(audit_app, name="audit")
+app.add_typer(admin_app, name="admin")
 
 console = Console()
 

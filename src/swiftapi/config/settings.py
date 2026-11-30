@@ -287,9 +287,13 @@ class OutboundSettings(ConfigGroup):
 class AdminSettings(ConfigGroup):
     enabled: bool = False
     path: str = "/admin"
+    title: str = "管理后台"
     page_size: int = Field(default=50, ge=10, le=200)
     ip_allowlist: list[str] = Field(default_factory=list)
     session_ttl_s: int = Field(default=1_800, ge=60)
+    # 登录保护：连续失败 N 次后锁定 M 分钟（按账号计数，落库可跨进程）
+    login_max_attempts: int = Field(default=5, ge=1, le=100)
+    lockout_s: int = Field(default=900, ge=0, le=86_400)
     require_mfa: bool = False
 
 

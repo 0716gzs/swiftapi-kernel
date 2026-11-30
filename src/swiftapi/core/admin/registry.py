@@ -13,9 +13,18 @@ class AdminModel:
     slug: str
     model: type[Any]
     form_schema: type[PydanticModel]
-    list_fields: tuple[str, ...] = ("id",)
+    list_fields: tuple[str, ...] = ()  # 空 = 展示模型的全部列
     search_field: str | None = None
     can_edit: bool = True
+    title: str | None = None
+
+    @property
+    def label(self) -> str:
+        return self.title or self.slug
+
+    @property
+    def table_name(self) -> str:
+        return str(getattr(self.model, "__tablename__", self.model.__name__.lower()))
 
 
 class AdminRegistry:

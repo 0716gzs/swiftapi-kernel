@@ -50,6 +50,17 @@ class Request:
         return (str(client[0]), int(client[1])) if client else None
 
     @property
+    def cookies(self) -> dict[str, str]:
+        """解析 `Cookie` 头（后台会话用；同名取最后一个，与浏览器行为一致）。"""
+        raw = self.headers.get("cookie") or ""
+        jar: dict[str, str] = {}
+        for part in raw.split(";"):
+            name, separator, value = part.strip().partition("=")
+            if separator and name:
+                jar[name.strip()] = value.strip()
+        return jar
+
+    @property
     def query_string(self) -> str:
         raw = self.scope.get("query_string", b"")
         return raw.decode("latin-1") if isinstance(raw, bytes) else str(raw)

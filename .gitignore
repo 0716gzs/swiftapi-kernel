@@ -23,8 +23,13 @@ coverage.xml
 .env.*.local
 !.env.example
 
+# ---- 本地生成物 ----
+/migrations/
+
 # ---- 本地数据 ----
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 dev.db
 

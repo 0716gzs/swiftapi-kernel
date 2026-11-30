@@ -9,7 +9,12 @@ settings = {
         "jwt_private_key": "helpdesk-dev-secret-please-rotate-32",
         "allow_insecure": True,  # 仅开发；生产强制 RS256
     },
-    "admin": {"enabled": True},
+    "admin": {"enabled": True, "title": "工单管理后台"},
     "docs": {"enabled": True, "title": "Helpdesk API"},
-    "observability": {"log_level": "INFO", "log_format": "console"},
+    "observability": {
+        "log_level": "INFO",
+        "log_format": "console",
+        "log_to_file": True,
+        "log_dir": "logs",
+    },
 }

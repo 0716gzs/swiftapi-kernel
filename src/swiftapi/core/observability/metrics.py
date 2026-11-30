@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import time
+from typing import Any
+
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 _requests_total = Counter(
@@ -51,3 +54,48 @@ def mark_info(*, version: str, env: str) -> None:
 
 def render_metrics() -> tuple[bytes, str]:
     return generate_latest(), CONTENT_TYPE_LATEST
+
+
+# ---------------- 后台监控页用：进程内快照 ----------------
+
+_STARTED_AT = time.time()
+
+
+def snapshot(limit_routes: int = 8) -> dict[str, Any]:
+    """给管理后台用的只读快照；不替代 `/metrics`，只是人看的聚合。"""
+    total = 0
+    by_status: dict[str, int] = {}
+    by_route: dict[str, int] = {}
+    for metric in _requests_total.collect():
+        for sample in metric.samples:
+            if not sample.name.endswith("_total"):
+                continue
+            count = int(sample.value)
+            total += count
+            status = str(sample.labels.get("status", "?"))
+            by_status[status] = by_status.get(status, 0) + count
+            route = f"{sample.labels.get('method', '?')} {sample.labels.get('route', '?')}"
+            by_route[route] = by_route.get(route, 0) + count
+
+    latency_count = 0
+    latency_sum = 0.0
+    for metric in _request_duration.collect():
+        for sample in metric.samples:
+            if sample.name.endswith("_count"):
+                latency_count += int(sample.value)
+            elif sample.name.endswith("_sum"):
+                latency_sum += float(sample.value)
+
+    errors = sum(count for status, count in by_status.items() if status.startswith("5"))
+    return {
+        "started_at": _STARTED_AT,
+        "uptime_s": round(time.time() - _STARTED_AT, 1),
+        "requests_total": total,
+        "errors_total": errors,
+        "by_status": dict(sorted(by_status.items())),
+        "top_routes": sorted(by_route.items(), key=lambda item: item[1], reverse=True)[
+            :limit_routes
+        ],
+        "avg_latency_ms": round(latency_sum / latency_count * 1000, 2) if latency_count else 0.0,
+        "active_requests": int(_active_requests._value.get()),
+    }

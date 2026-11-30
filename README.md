@@ -465,7 +465,22 @@ response = await client.request("POST", "/charges", json=payload)  # 非幂等�
 ### 11. 文档页与管理后台（P5）
 
 - `/docs`：服务端渲染 `/openapi.json`，**零 CDN、零构建、无 JS**；
-- `/admin`：注册模型即得列表/详情/编辑，写操作落 `platform.admin_audit`（before/after diff），CSRF 无状态 HMAC + IP 白名单 + `admin:view/edit` 权限。
+- `/admin`：服务端渲染的运维后台，**账号登录 + 动态模型浏览 + 日志 + 监控**：
+  - 账号体系：`platform.admin_user`（scrypt 口令、角色 admin/运营/只读、失败锁定、Cookie 会话）；
+  - 模型注册即用：注册进 `app.state.admin_registry` 后，左侧导航自动出现该模型，
+    右侧列表直接读数据库真实数据（列名/类型/主键从 ORM 元数据推导，支持 UUID/int/str 主键）；
+  - 写操作落 `platform.admin_audit`（before/after diff + 哈希链），登录/失败登录/登出也记审计；
+  - `/admin/monitor` 健康检查 + RED 指标 + 数据库探活；`/admin/logs` 查看落盘日志。
+
+首个账号（Web 无注册入口，避免自我提权）：
+
+```bash
+swiftapi admin create-user -u admin -p '改成强口令' --role admin -s myproject.settings
+swiftapi admin list-users -s myproject.settings
+```
+
+> 后台 Cookie 为 HttpOnly + SameSite=Lax + HMAC 签名，生产自动加 Secure；
+> 禁用账号/改密会 +1 `session_epoch`，已签发会话立即失效。
 
 ### 12. 迁移引擎（`swiftapi db`）
 

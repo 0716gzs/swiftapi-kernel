@@ -13,8 +13,7 @@ from examples.helpdesk.models import Comment, Ticket
 from examples.helpdesk.schemas import CommentUpdate, TicketUpdate
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings, load_settings
-from swiftapi.core.admin.registry import AdminModel, AdminRegistry
-from swiftapi.core.admin.views import build_admin_router
+from swiftapi.core.admin.registry import AdminModel
 from swiftapi.core.http import App
 from swiftapi.core.security.principal import register_role
 
@@ -41,7 +40,8 @@ def create_app(settings: Settings | None = None) -> App:
 
     # 管理后台：注册自己的模型
     if resolved.admin.enabled:
-        registry = AdminRegistry()
+        # build_app 在 admin.enabled 时已挂好后台路由，这里只注册模型
+        registry = app.state.admin_registry
         registry.register(
             AdminModel(
                 slug="tickets",
@@ -60,7 +60,5 @@ def create_app(settings: Settings | None = None) -> App:
                 search_field="body",
             )
         )
-        app.state.admin_registry = registry
-        app.include_router(build_admin_router(resolved, registry))
 
     return app

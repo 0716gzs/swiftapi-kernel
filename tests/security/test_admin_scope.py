@@ -12,8 +12,7 @@ from pydantic import BaseModel as PydanticModel
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings
-from swiftapi.core.admin.registry import AdminModel, AdminRegistry
-from swiftapi.core.admin.views import build_admin_router
+from swiftapi.core.admin.registry import AdminModel
 from swiftapi.db import BaseModel
 from tests.security.conftest import Note
 
@@ -51,11 +50,10 @@ async def scoped_app(tmp_path):
         observability={"log_level": "ERROR", "log_format": "json", "log_console": False},
     )
     app = build_app(settings, include_builtin_modules=False)
-    registry = AdminRegistry()
+    registry = app.state.admin_registry
     registry.register(
         AdminModel(slug="notes", model=Note, form_schema=NoteForm, list_fields=("id", "title"))
     )
-    app.include_router(build_admin_router(settings, registry))
     app.state.tenant_catalog.register("acme")
     app.state.tenant_catalog.register("beta")
 

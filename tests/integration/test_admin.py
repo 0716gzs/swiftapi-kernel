@@ -98,8 +98,11 @@ async def test_list_and_edit_with_audit(client: httpx.AsyncClient, settings: Set
         data={"csrf": csrf.group(1), "display_name": "After"},
         headers=headers,
     )
-    assert updated.status_code == 200
-    assert "已更新" in updated.text
+    # PRG：写操作 303 回详情页，刷新不会重复提交
+    assert updated.status_code == 303
+    assert updated.headers["location"].endswith("?saved=1")
+    detail_after = await client.get(updated.headers["location"], headers=headers)
+    assert "已保存" in detail_after.text
 
     database = create_database(settings)
     try:
@@ -142,11 +145,11 @@ async def test_export_csv(client: httpx.AsyncClient) -> None:
     assert response.headers["content-disposition"].startswith("attachment")
 
 
-async def test_admin_js_is_served(client: httpx.AsyncClient) -> None:
-    response = await client.get("/admin/static/admin.js")
-    assert response.status_code == 200
-    assert "application/javascript" in response.headers["content-type"]
-    assert "fetch(" in response.text
+async def test_removed_static_route_is_404(client: httpx.AsyncClient) -> None:
+    # 新版后台不再依赖 JS（服务端渲染），静态路由已移除
+    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
+    response = await client.get("/admin/static/admin.js", headers=headers)
+    assert response.status_code == 404
 
 
 async def test_bulk_disable_with_csrf(client: httpx.AsyncClient) -> None:
@@ -162,8 +165,9 @@ async def test_bulk_disable_with_csrf(client: httpx.AsyncClient) -> None:
         data={"csrf": csrf.group(1), "ids": target.group(1), "action": "disable"},
         headers=headers,
     )
-    assert response.status_code == 200
-    assert "已禁用" in response.text
+    assert response.status_code == 303
+    listing_after = await client.get("/admin/users", headers=headers)
+    assert "disabled" in listing_after.text
 
 
 async def test_admin_index_and_static(client: httpx.AsyncClient) -> None:
@@ -171,9 +175,7 @@ async def test_admin_index_and_static(client: httpx.AsyncClient) -> None:
     index = await client.get("/admin", headers=headers)
     assert index.status_code == 200
     assert "/admin/users" in index.text
-
-    js = await client.get("/admin/static/admin.js")
-    assert js.status_code == 200
+    assert "概览" in index.text
 
 
 async def test_export_unknown_model_is_404(client: httpx.AsyncClient) -> None:
