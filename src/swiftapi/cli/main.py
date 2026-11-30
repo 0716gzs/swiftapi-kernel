@@ -18,6 +18,7 @@ from rich.table import Table
 from swiftapi.cli.db import db_app
 from swiftapi.cli.new import new_app
 from swiftapi.cli.openapi import openapi_app
+from swiftapi.cli.scaffold import scaffold_app
 from swiftapi.config.settings import SettingsError, load_settings
 from swiftapi.version import __version__
 
@@ -32,6 +33,7 @@ app.add_typer(config_app, name="config")
 app.add_typer(db_app, name="db")
 app.add_typer(openapi_app, name="openapi")
 app.add_typer(new_app, name="new")
+app.add_typer(scaffold_app)
 
 console = Console()
 

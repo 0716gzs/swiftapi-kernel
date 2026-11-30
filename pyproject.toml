@@ -52,7 +52,8 @@ dev = [
 ]
 
 [project.scripts]
-swiftapi = "swiftapi.cli.main:app"
+swiftapi = "swiftapi.cli.main:main"
+swift-api = "swiftapi.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/swiftapi"]
@@ -66,7 +67,10 @@ addopts = "-q --strict-markers"
 
 [tool.coverage.run]
 source = ["src/swiftapi"]
-omit = ["src/swiftapi/cli/*"]
+omit = [
+  "src/swiftapi/cli/*",       # CLI 通过 subprocess 测试，不计入覆盖率
+  "src/swiftapi/templates/*", # 脚手架模板：由生成器测试覆盖
+]
 
 [tool.coverage.report]
 fail_under = 85

@@ -56,7 +56,7 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 make check         # ruff + mypy --strict + import-linter + pytest
-make cov           # 覆盖率（当前 85.9%，门槛 85%）
+make cov           # 覆盖率（当前 91.4%，门槛 85%；模板/CLI 不计入）
 make test-services # 真实依赖：PG/MySQL/Redis/RabbitMQ（需本地起服务）
 ```
 
@@ -96,6 +96,24 @@ CI 矩阵：sqlite / postgres / mysql 三轮集成，外加 redis streams 与 ra
 | `test_api.py` | 断言真实行为 | mock 掉被测对象自己 |
 
 **一个资源一个目录**，不是"一个资源散在 6 个技术目录里"——改一个业务只动一个目录。
+
+### 1.1 两种项目布局
+
+| 命令 | 布局 | 适合 |
+|---|---|---|
+| `swiftapi new project` | 单域示例（helpdesk：tickets/comments 平铺） | 快速验证、照着改 |
+| `swift-api startproject` | Django 风格（`apps/ conf/ common/ logs/ script/ nginx/`） | 真实多应用项目 |
+
+Django 风格的三级路由：
+
+```
+<project>/router.py          # 项目级：/api/v1 + 按 app 挂载
+  └── apps/<app>/router.py   # 应用级：聚合 api/*.py
+        └── api/*.py         # 接口级：每个文件一个 router
+```
+
+`swift-api startapp orders` 生成后**自动登记**（写 `APP_DIRS`），不需要改任何既有文件；
+`--dir packages` 可放到自定义目录并按同样方式登记。
 
 ### 2. 标准开发循环
 
@@ -149,7 +167,9 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 
 | 场景 | 命令 |
 |---|---|
-| 起项目 | `swiftapi new project <name> --path <dir>` |
+| 起项目（Django 风格） | `swift-api startproject <name> --dir <dir>` |
+| 加应用 | `swift-api startapp <app> [--dir packages]` |
+| 起项目（示例模板） | `swiftapi new project <name> --path <dir>` |
 | 加 CRUD | `swiftapi new resource <entity> --project <pkg> --path <dir>` |
 | 关闭幂等 | `swiftapi new resource <entity> --project <pkg> --no-idempotency` |
 | 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix]` |
@@ -440,7 +460,7 @@ tests/
 | 校验模型只能用 `StrictModel` / `OutModel` | ruff `banned-api`（拦 `pydantic.BaseModel`） |
 | `core` / `config` 不得依赖业务模块 | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 85% | pytest-cov（当前 85.9%） |
+| 覆盖率 ≥ 85% | pytest-cov（当前 91.4%，不含脚手架模板） |
 | 生成物必须能编译/能跑 | `compileall` + 元测试（`test_new_resource.py`） |
 
 ---
@@ -461,7 +481,9 @@ swiftapi run --port 8001                     # 或直接换端口
 
 | 命令 | 产物 |
 |---|---|
-| `swiftapi new project <name>` | 可运行项目（settings / app / models / 迁移说明） |
+| `swift-api startproject <name>` | Django 风格骨架：apps/conf/common/logs/script/nginx + 三级路由 |
+| `swift-api startapp <app>` | 应用骨架：api/crud/model/schema/service + router.py（自动挂载） |
+| `swiftapi new project <name>` | 可运行示例项目（settings / app / models / 迁移说明） |
 | `swiftapi new resource <entity>` | CRUD 竖切六件套 + 2 个通过的测试 |
 | `swiftapi new endpoint <name>` | 单接口自包含文件（默认 501） |
 
