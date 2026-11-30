@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import sys
@@ -126,6 +127,9 @@ def configure_logging(settings: Settings) -> None:
     root = logging.getLogger()
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        # 显式关闭：反复 configure（测试、热重载、多 app）不能靠 GC 收 FD
+        with contextlib.suppress(Exception):
+            handler.close()
     root.setLevel(level)
 
     if obs.log_console:

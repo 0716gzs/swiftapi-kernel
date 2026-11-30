@@ -49,8 +49,15 @@ class UnitOfWork:
             # 嵌套：不提交也不回滚，交给最外层决定（避免内层吞掉异常导致的半提交）
             return
         try:
-            if exc_type is not None:
-                await self._session.rollback()
+            # 只读事务不发 COMMIT：PG 上每次提交都是一次 fsync，
+            # 读接口会因此多出 5~10ms 延迟（稳定性测试发现）。
+            # close() 隐式回滚，且不会让已加载对象过期。
+            pending = bool(
+                self._session.new or self._session.dirty or self._session.deleted
+            )
+            wrote = bool(self._session.info.get("swiftapi_wrote")) or pending
+            if exc_type is not None or not wrote:
+                await self._session.rollback() if exc_type is not None else await self._session.close()
             else:
                 await self._session.commit()
         finally:

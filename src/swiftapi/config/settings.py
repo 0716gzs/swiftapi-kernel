@@ -123,6 +123,9 @@ class DatabaseSettings(ConfigGroup):
     max_overflow: int = Field(default=0, ge=0, le=100)
     pool_timeout_s: float = Field(default=5.0, gt=0)
     pool_recycle_s: int = Field(default=1_800, ge=0)
+    # 借连接前 ping：能剔除失效连接，但每请求多一次 roundtrip。
+    # 直连 PG / 本机可关掉换延迟（稳定性测试：conc20 p50 约减半）。
+    pool_pre_ping: bool = True
     statement_timeout_ms: int = Field(default=2_000, ge=100)
     max_connections: int = Field(default=100, ge=1)
     read_replica_urls: list[SecretStr] = Field(default_factory=list)

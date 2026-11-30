@@ -55,6 +55,7 @@ swiftapi run --reload     # 本地启动
 ### 质量门禁
 
 ```bash
+python tests/perf/stability.py --requests 2000   # 稳定性探针（并发/泄漏/分位）
 make check         # ruff + mypy --strict + import-linter + pytest
 make cov           # 覆盖率（当前 91.4%，门槛 85%；模板/CLI 不计入）
 make test-services # 真实依赖：PG/MySQL/Redis/RabbitMQ（需本地起服务）

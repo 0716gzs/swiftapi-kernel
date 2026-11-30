@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from swiftapi.config.settings import Settings
@@ -76,7 +77,7 @@ def _engine_kwargs(settings: Settings) -> dict[str, Any]:
         "max_overflow": database.max_overflow,
         "pool_timeout": database.pool_timeout_s,
         "pool_recycle": database.pool_recycle_s,
-        "pool_pre_ping": True,
+        "pool_pre_ping": database.pool_pre_ping,
     }
 
 
@@ -120,6 +121,17 @@ def _make_engine(url: str, settings: Settings) -> AsyncEngine:
     return engine
 
 
+@event.listens_for(Session, "before_flush")
+def _mark_orm_write(session: Session, _ctx: object, _instances: object) -> None:
+    session.info["swiftapi_wrote"] = True
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _mark_dml_write(state: object) -> None:
+    if getattr(state, "is_insert", False) or getattr(state, "is_update", False) or getattr(state, "is_delete", False):
+        state.session.info["swiftapi_wrote"] = True  # type: ignore[attr-defined]
+
+
 def create_database(settings: Settings) -> Database:
     """构建引擎（不建立连接——连接在首次使用时才创建）。"""
     engine = _make_engine(settings.database.url.get_secret_value(), settings)
@@ -128,6 +140,7 @@ def create_database(settings: Settings) -> Database:
         class_=AsyncSession,
         expire_on_commit=False,
         autoflush=False,
+        info={"swiftapi_wrote": False},
     )
     read_engines = [
         _make_engine(url.get_secret_value(), settings) for url in settings.database.read_replica_urls
