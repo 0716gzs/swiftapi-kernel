@@ -33,5 +33,8 @@ settings = {
         # 请求体采样日志（默认 5%，落盘前脱敏）
         "log_request_body": True,
         "log_request_body_sample_ratio": 0.05,
+        "log_request_body_max_per_minute": 600,   # 预算上限，0=不限
+        # 业务自定义脱敏字段（叠加在内置列表上，大小写不敏感）
+        "log_mask_keys": ["身份证号", "bankAccount"],
     },
 }

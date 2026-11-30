@@ -127,3 +127,32 @@ async def test_oversized_body_is_truncated(tmp_path: Path, _restore_logging: Non
 
     text = _read(tmp_path / "logs" / "app.log")
     assert "truncated" in text
+
+
+async def test_minute_budget_caps_logging(tmp_path: Path, _restore_logging: None) -> None:
+    """预算上限：每分钟最多 N 条，超出后不再写（防止高 QPS 打满磁盘）。"""
+    settings = _settings(tmp_path, ratio=1.0).model_copy(
+        update={
+            "observability": _settings(tmp_path, ratio=1.0).observability.model_copy(
+                update={"log_request_body_max_per_minute": 1}
+            )
+        }
+    )
+    app = build_app(settings, include_builtin_modules=False)
+
+    @app.post("/echo")
+    async def echo(payload: Payload) -> dict[str, bool]:
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://t"
+    ) as client:
+        for _ in range(3):
+            assert (
+                await client.post("/echo", json={"password": "x"})
+            ).status_code == 200
+    _flush()
+
+    text = _read(tmp_path / "logs" / "app.log")
+    assert text.count('"http.body"') == 1
+    assert "budget_exceeded" in text

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import random
+import time
 
 import orjson
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -26,6 +27,11 @@ class RequestBodyLogMiddleware:
         self.enabled = settings.observability.log_request_body
         self.ratio = settings.observability.log_request_body_sample_ratio
         self.max_chars = settings.observability.log_request_body_max_chars
+        self.max_per_minute = settings.observability.log_request_body_max_per_minute
+        self.extra_keys = frozenset(key.lower() for key in settings.observability.log_mask_keys)
+        self._window_started = 0.0
+        self._window_count = 0
+        self._budget_warned = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not self.enabled:
@@ -34,6 +40,11 @@ class RequestBodyLogMiddleware:
 
         path = str(scope.get("path", ""))
         if path in SILENT_PATHS or random.random() >= self.ratio:
+            await self.app(scope, receive, send)
+            return
+
+        # 采样预算：高 QPS 下按分钟限流，避免日志把磁盘打满
+        if not self._take_budget():
             await self.app(scope, receive, send)
             return
 
@@ -62,7 +73,7 @@ class RequestBodyLogMiddleware:
             return
         try:
             parsed = orjson.loads(raw)
-            payload: object = mask_value(parsed)
+            payload: object = mask_value(parsed, extra_keys=self.extra_keys)
         except orjson.JSONDecodeError:
             payload = mask_text(raw.decode("utf-8", errors="replace"))[: self.max_chars]
 
@@ -74,6 +85,30 @@ class RequestBodyLogMiddleware:
             body=payload,
             truncated=truncated,
         )
+
+    def _take_budget(self) -> bool:
+        """每分钟最多 `log_request_body_max_per_minute` 条；0 表示不限。"""
+        if self.max_per_minute <= 0:
+            return True
+
+        now = time.monotonic()
+        if now - self._window_started >= 60:
+            self._window_started = now
+            self._window_count = 0
+            self._budget_warned = False
+
+        if self._window_count >= self.max_per_minute:
+            if not self._budget_warned:
+                logger.warning(
+                    "http.body.budget_exceeded",
+                    limit_per_minute=self.max_per_minute,
+                    hint="调大 log_request_body_max_per_minute 或降低采样比例",
+                )
+                self._budget_warned = True
+            return False
+
+        self._window_count += 1
+        return True
 
 
 __all__ = ["SILENT_PATHS", "RequestBodyLogMiddleware"]

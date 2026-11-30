@@ -7,6 +7,7 @@ from rich.console import Console
 
 from swiftapi.config.settings import Settings, SettingsError, load_settings
 from swiftapi.core.observability.archive import LogArchiver
+from swiftapi.core.observability.volume import estimate_volume
 
 logs_app = typer.Typer(help="日志：归档 / 状态", no_args_is_help=True)
 console = Console()
@@ -60,3 +61,36 @@ def status(
     console.print(f"上次归档     : {archiver.last_archived_at() or '从未'}")
     console.print(f"周期         : {resolved.observability.log_archive_interval_days} 天")
     console.print(f"现在是否到期 : {archiver.is_due()}")
+
+
+@logs_app.command("estimate")
+def estimate(
+    qps: float = typer.Option(1000, "--qps", help="峰值 QPS"),
+    ratio: float | None = typer.Option(None, "--ratio", help="采样比例，默认取配置"),
+    avg_bytes: int = typer.Option(400, "--avg-bytes", help="单条日志估算字节"),
+    settings: str | None = typer.Option(None, "--settings", "-s"),
+) -> None:
+    """估算请求体日志的写入量，以及是否会撞到每分钟预算。"""
+    resolved = _settings(settings)
+    obs = resolved.observability
+    used_ratio = obs.log_request_body_sample_ratio if ratio is None else ratio
+    volume = estimate_volume(
+        qps=qps,
+        ratio=used_ratio,
+        avg_bytes=avg_bytes,
+        max_per_minute=obs.log_request_body_max_per_minute,
+    )
+
+    console.print(f"峰值 QPS      : {volume.qps}")
+    console.print(f"采样比例      : {volume.ratio:.2%}")
+    console.print(f"理论条/秒     : {volume.sampled_per_second}")
+    console.print(f"预算条/秒     : {volume.budget_per_second or '不限'}")
+    console.print(f"实际条/秒     : {volume.effective_per_second}")
+    console.print(f"实际条/天     : {volume.effective_per_day:,}")
+    console.print(f"估算体积/天   : {volume.bytes_per_day / 1024 / 1024:.1f} MB")
+
+    if volume.budget_limited:
+        console.print(
+            "[yellow]注意：理论采样量超过每分钟预算，实际会按预算截断；"
+            "要么调大 log_request_body_max_per_minute，要么降低采样比例。[/yellow]"
+        )

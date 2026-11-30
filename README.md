@@ -313,6 +313,22 @@ swiftapi logs archive --force   # 立即归档
 （`password/token/email/phone/id_card` 等字段整体替换，手机号/身份证/邮箱走正则），
 超过 `log_request_body_max_chars` 截断并标 `truncated`。
 
+业务字段用 `log_mask_keys` 补充（大小写不敏感，叠加在内置列表上）：
+
+```python
+"log_mask_keys": ["身份证号", "bankAccount", "passport_no"],
+```
+
+**写入预算**：`log_request_body_max_per_minute`（默认 600，0=不限）。
+高 QPS 下按分钟截断，并在该分钟首次超限时打一条 `http.body.budget_exceeded` 警告。
+
+```bash
+swiftapi logs estimate --qps 1000
+# 理论条/秒 50 → 预算 10 → 实际 10 条/秒 = 864,000 条/天 ≈ 330 MB/天（会截断）
+```
+
+上线前用这条命令核对：**理论采样量 > 预算** 时，要么调大预算，要么降低采样比例。
+
 - `request_id` / `trace_id` 贯穿：接受 W3C `traceparent`，无则生成，响应头回写；
 - 结构化 JSON 日志，字段固定（`method/path/route/status/duration_ms/trace_id/request_id`）；
 - Prometheus RED 指标，`route` 标签用**路由模板**（避免用户 ID 打爆基数）；

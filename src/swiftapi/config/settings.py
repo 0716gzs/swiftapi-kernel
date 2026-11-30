@@ -238,6 +238,10 @@ class ObservabilitySettings(ConfigGroup):
     log_request_body: bool = False
     log_request_body_sample_ratio: float = Field(default=0.05, ge=0.0, le=1.0)
     log_request_body_max_chars: int = Field(default=2000, ge=100)
+    # 采样预算：每分钟最多记多少条请求体（0 = 不限）。防止高 QPS 下日志爆炸。
+    log_request_body_max_per_minute: int = Field(default=600, ge=0)
+    # 业务自定义脱敏字段（叠加在内置列表上，大小写不敏感）
+    log_mask_keys: list[str] = Field(default_factory=list)
     otel_enabled: bool = False
     otlp_endpoint: str | None = None
     trace_sample_ratio: float = Field(default=0.1, ge=0.0, le=1.0)

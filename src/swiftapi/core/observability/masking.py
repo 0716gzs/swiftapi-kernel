@@ -49,17 +49,23 @@ def mask_text(value: str) -> str:
     return value
 
 
-def mask_value(value: Any, *, depth: int = 0) -> Any:
-    """递归脱敏：dict 看 key，list 逐项，str 走正则，其余原样。"""
+def mask_value(
+    value: Any,
+    *,
+    depth: int = 0,
+    extra_keys: frozenset[str] = frozenset(),
+) -> Any:
+    """递归脱敏：dict 看 key（内置 + 业务自定义），list 逐项，str 走正则。"""
     if depth > 8:  # 防御深层嵌套
         return "***"
     if isinstance(value, dict):
+        sensitive = SENSITIVE_KEYS | extra_keys
         return {
-            key: (MASK if str(key).lower() in SENSITIVE_KEYS else mask_value(item, depth=depth + 1))
+            key: (MASK if str(key).lower() in sensitive else mask_value(item, depth=depth + 1, extra_keys=extra_keys))
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
-        return [mask_value(item, depth=depth + 1) for item in value]
+        return [mask_value(item, depth=depth + 1, extra_keys=extra_keys) for item in value]
     if isinstance(value, str):
         return mask_text(value)
     return value
