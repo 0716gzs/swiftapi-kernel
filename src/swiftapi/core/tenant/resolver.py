@@ -25,9 +25,10 @@ class TenantResolverService:
             return self.catalog.get(str(claim))
 
         if TenantResolver.PATH in sources:
-            prefix = self.settings.tenant.path_prefix.strip("/")
+            # path_prefix 形如 "/t/{tenant}"：取占位符之前的字面量段
+            literal = self.settings.tenant.path_prefix.strip("/").split("{")[0].strip("/")
             parts = request.path.strip("/").split("/")
-            if parts and parts[0] == prefix and len(parts) > 1:
+            if literal and parts[0] == literal and len(parts) > 1:
                 return self.catalog.get(parts[1])
 
         if TenantResolver.SUBDOMAIN in sources:
