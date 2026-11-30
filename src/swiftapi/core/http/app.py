@@ -66,6 +66,11 @@ class App:
         if openapi_url:
             self.router.add_route(openapi_url, self._openapi_endpoint, include_in_schema=False)
 
+        # 默认错误契约：裸 App 也返回 problem+json（否则 404/422 会变成 500）
+        from swiftapi.core.errors.handlers import register_exception_handlers
+
+        register_exception_handlers(self)
+
     # ---------------- 装配 ----------------
 
     def add_middleware(self, middleware_class: type[Any], **options: Any) -> None:

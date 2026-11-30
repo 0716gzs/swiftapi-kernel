@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from pydantic import BaseModel as PydanticModel
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,6 +42,41 @@ class OutboxMessage(BaseModel):
     published_at: Mapped[datetime | None] = mapped_column(TZDateTime, default=None)
 
 
+def event_envelope(
+    event_type: str,
+    payload: PydanticModel | dict[str, Any],
+    *,
+    tenant_id: UUID | None = None,
+    trace_id: str | None = None,
+) -> EventEnvelope:
+    return EventEnvelope(
+        event_type=event_type,
+        payload=payload.model_dump(mode="json") if isinstance(payload, PydanticModel) else dict(payload),
+        tenant_id=tenant_id,
+        trace_id=trace_id,
+    )
+
+
+async def emit(
+    session: AsyncSession,
+    event_type: str,
+    payload: PydanticModel | dict[str, Any],
+    *,
+    tenant_id: UUID | None = None,
+    trace_id: str | None = None,
+) -> OutboxMessage:
+    """一行发事件：`await emit(session, "ticket.created", TicketCreated(...), tenant_id=tid)`。"""
+    from swiftapi.core.observability.context import trace_id as current_trace_id
+
+    envelope = event_envelope(
+        event_type,
+        payload,
+        tenant_id=tenant_id,
+        trace_id=trace_id or current_trace_id(),
+    )
+    return await add_event(session, envelope)
+
+
 def to_outbox_message(envelope: EventEnvelope) -> OutboxMessage:
     return OutboxMessage(
         id=envelope.event_id,
@@ -64,5 +100,7 @@ __all__ = [
     "PUBLISHED",
     "OutboxMessage",
     "add_event",
+    "emit",
+    "event_envelope",
     "to_outbox_message",
 ]

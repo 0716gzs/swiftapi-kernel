@@ -36,6 +36,16 @@ def current_tenant() -> TenantContext | None:
     return _ctx.get()
 
 
+def current_tenant_id() -> UUID:
+    """请求上下文里的租户；未开启多租户时回落到默认租户（不再让业务写 fallback）。"""
+    context = _ctx.get()
+    if context is not None:
+        return context.id
+    from swiftapi.config.constants import DEFAULT_TENANT_ID
+
+    return DEFAULT_TENANT_ID
+
+
 def require_tenant() -> TenantContext:
     context = _ctx.get()
     if context is None:
@@ -47,6 +57,7 @@ __all__ = [
     "TenantContext",
     "bind_tenant",
     "current_tenant",
+    "current_tenant_id",
     "require_tenant",
     "reset_tenant",
 ]

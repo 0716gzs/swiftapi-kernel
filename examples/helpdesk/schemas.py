@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints
 
-from swiftapi.core.validation.base import StrictModel
+from swiftapi.core.validation.base import OutModel, StrictModel
 
 Subject = Annotated[str, StringConstraints(min_length=3, max_length=120)]
 Body = Annotated[str, StringConstraints(min_length=1, max_length=5000)]
@@ -25,7 +25,7 @@ class TicketUpdate(StrictModel):
     priority: int | None = Field(default=None, ge=1, le=5)
 
 
-class TicketOut(StrictModel):
+class TicketOut(OutModel):
     id: UUID
     subject: str
     status: str
@@ -38,7 +38,7 @@ class CommentCreate(StrictModel):
     body: Body
 
 
-class CommentOut(StrictModel):
+class CommentOut(OutModel):
     id: UUID
     ticket_id: UUID
     body: str

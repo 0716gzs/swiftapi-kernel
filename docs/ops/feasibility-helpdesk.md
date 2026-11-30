@@ -46,7 +46,18 @@ e2e 断言覆盖：
 
 修完后重新生成迁移：**4 张表**（`helpdesk.ticket/comment`、`platform.category/ticket_audit`），与项目实际模型完全一致。
 
-## 3. 仍然存在的摩擦（未修，建议排期）
+## 3. 第二轮：G1–G6 已落地
+
+| # | 摩擦 | 现在的写法 |
+|---|---|---|
+| G1 | 列表手写 dict | `return to_page(rows, total, limit=limit, offset=offset, schema=TicketOut)` |
+| G2 | 每项目复制 tenant 解析 | `current_tenant_id()`（未开多租户自动回落默认租户） |
+| G3 | 手写 EventEnvelope | `await emit(session, "ticket.created", {...}, tenant_id=tid)` |
+| G4 | 消费者拿 session 别扭 | `Consumer(bus, session_factory, group=...).on("ticket.created")(handler)`，自带幂等去重 |
+| G5 | 模块注册易漏 | `swiftapi new project <name>` 直接生成可运行项目（模板即 examples/helpdesk） |
+| G6 | DTO 每个都写 `from_attributes=True` | `class TicketOut(OutModel)`，直接 `TicketOut.model_validate(ticket)` |
+
+## 3.1 原始摩擦清单（保留记录）
 
 | # | 摩擦 | 影响 | 建议 |
 |---|---|---|---|
@@ -70,3 +81,45 @@ pytest tests/e2e -q                    # 端到端旅程
 swiftapi db revision --models examples.helpdesk.models -m init --dir /tmp/m
 uvicorn --factory examples.helpdesk.app:create_app --port 8000
 ```
+
+---
+
+## 6. 第三轮：clean-room 验证（独立开发者，8 分钟实测）
+
+由一个**不了解本项目**的开发者，只读 README / examples/helpdesk/README，在 `/tmp/cleanroom` 复制品里从零跑。
+
+**结论：照原文档 30 分钟内跑不通**——主推的第三条命令（helpdesk 迁移）在文档给出的 SQLite 配置下必然失败。
+
+### 6.1 发现的问题与处理
+
+| # | 问题 | 严重度 | 现象 | 状态 |
+|---|---|---|---|---|
+| A1 | SQLite 迁移 DDL 非法 | **P0** | `CREATE TABLE ... DEFAULT now()` → `near "(": syntax error`；SQLite 只认 `CURRENT_TIMESTAMP` | ✅ 已修：`DialectAdapter.current_timestamp_sql` |
+| A2 | 迁移表名与运行期不一致 | **P0** | 迁移建 `helpdesk__ticket`，运行期查 `ticket` → `no such table` | ✅ 已修：命名空间不再参与物理命名（见 §15.1 变更） |
+| A3 | 内核表未进迁移 | **P0** | `emit()` → `no such table: outbox` | ✅ 已修：`core/framework_models.py`，CLI 生成迁移时一并纳入 |
+| B1 | 生成项目的启动目录错误 | P1 | `cd demo && uvicorn --factory demo.app` → `No module named 'demo'` | ✅ 已修：README 与 CLI 提示改为"从父目录启动" |
+| B2 | JWT 没有任何文档 | P1 | 401 → 自签失败 → 缺 sub → 才通过，全靠猜 | ✅ 已修：模板 README 内置签发脚本 |
+| B3 | 裸 `App()` 丢掉错误契约 | P1 | 未知路径/非法 UUID → **500**（应为 404/422） | ✅ 已修：`App.__init__` 默认注册错误处理器 |
+| C1 | `swiftapi` 不在 PATH | P2 | Quickstart 缺 `source .venv/bin/activate` | ✅ 已修 |
+| C2 | `make dev` 端口写死 | P2 | 无法覆盖，摘要里的端口是假的 | ✅ 已修：`PORT ?= 8000` |
+| C3 | 空迁移目录假装成功 | P2 | `没有迁移文件` 且 exit 0 | ✅ 已改为显式提示 + 下一步命令 |
+| C5 | 脚手架只改一半名字 | P2 | 生成项目仍是 `helpdesk` namespace / `Helpdesk API` 标题 | ✅ 已修 |
+| C6 | 没有"加一个接口"的指引 | P1 | 文档只有框架级片段 | ⏳ 待补 `docs/guide/add-endpoint.md` |
+
+### 6.2 修复后复测（同一路径）
+
+```
+swiftapi db revision --models examples.helpdesk.models → 7 张表
+swiftapi db upgrade                                    → 22 条语句
+sqlite 表：schema_migrations, ticket, comment, category,
+          ticket_audit, outbox, processed_event, admin_audit
+POST /api/v1/tickets → 201
+POST /api/v1/tickets/{id}/close → 200
+服务日志 Traceback 数量：0
+```
+
+**判断**：A1/A2/A3 都是"第一次使用就 100% 撞上"的问题，且 A2 的报错（`no such table`）与 DDL（`helpdesk__` 前缀）互相矛盾，新人只能读源码才能定位。修完之后，这条路径实测可走通。
+
+### 6.3 教训
+
+自己写的示例会不自觉地绕开坑：前两轮我验证时用的是 `metadata.create_all()`，**从来没走过 CLI 迁移**——所以 A1/A2/A3 三个 P0 在我的 e2e 里全部隐形。**必须让没写过这个框架的人来跑。**

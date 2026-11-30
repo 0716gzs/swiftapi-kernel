@@ -17,10 +17,16 @@ class StrictModel(BaseModel):
     )
 
 
+class OutModel(StrictModel):
+    """响应模型基类：允许直接从 ORM 对象构造（`OutModel.model_validate(obj)`）。"""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
 class EventModel(StrictModel):
     """领域事件：不可变，避免消费端误改。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-__all__ = ["EventModel", "StrictModel"]
+__all__ = ["EventModel", "OutModel", "StrictModel"]

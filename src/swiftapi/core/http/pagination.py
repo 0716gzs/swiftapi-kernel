@@ -5,7 +5,9 @@ offset 分页用于前 10 万行；更深的翻页由游标分页承担（P3 提
 
 from __future__ import annotations
 
-from pydantic import Field
+from collections.abc import Sequence
+
+from pydantic import BaseModel, Field
 
 from swiftapi.core.validation.base import StrictModel
 
@@ -33,4 +35,21 @@ class Page[ItemT](StrictModel):
         return cls(items=items, total=total, limit=limit, offset=offset)
 
 
-__all__ = ["DEFAULT_LIMIT", "MAX_LIMIT", "Page", "PageParams"]
+def to_page[ItemT: BaseModel](
+    rows: Sequence[object],
+    total: int,
+    *,
+    limit: int,
+    offset: int,
+    schema: type[ItemT],
+) -> Page[ItemT]:
+    """ORM 行 → `Page[Out]`：省掉每个列表接口手写 dict 的样板。"""
+    return Page.build(
+        [schema.model_validate(row) for row in rows],
+        total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+__all__ = ["DEFAULT_LIMIT", "MAX_LIMIT", "Page", "PageParams", "to_page"]

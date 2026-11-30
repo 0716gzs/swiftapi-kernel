@@ -23,6 +23,10 @@ class MySQLAdapter(DialectAdapter):
         }
     )
 
+    @property
+    def current_timestamp_sql(self) -> str:
+        return "CURRENT_TIMESTAMP(6)"
+
     def dialect_cls(self) -> Any:
         return mysql_dialect()
 

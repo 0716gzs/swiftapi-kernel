@@ -53,20 +53,26 @@ class DialectAdapter(ABC):
         return f"{self.quote_char}{escaped}{self.quote_char}"
 
     def qualify(self, namespace: str, table: str) -> str:
-        """模块级命名空间：PG 用 schema，MySQL/SQLite 用表前缀。"""
-        if not namespace:
-            return self.quote(table)
-        if self.namespace_separator == ".":
-            return f"{self.quote(namespace)}.{self.quote(table)}"
-        return self.quote(f"{namespace}{self.namespace_separator}{table}")
+        """物理表名。
+
+        历史设计曾把 namespace 拼进物理名（PG schema / MySQL 前缀），但运行期
+        SQLAlchemy 生成的 SQL 用的是裸表名 —— 两者不一致会导致
+        "迁移建了 helpdesk__ticket，查询却在找 ticket"（cleanroom 验证发现）。
+        现在统一为：**命名空间只是逻辑元数据**，物理名就是表名。
+        真正的 schema 隔离属于 P3（需要 model 层按方言声明 schema）。
+        """
+        return self.quote(table)
 
     def physical_location(self, namespace: str, table: str) -> tuple[str, str | None]:
-        """返回 (物理表名, schema)；MySQL/SQLite 用前缀，PG 用 schema。"""
-        if not namespace:
-            return table, None
-        if self.namespace_separator == ".":
-            return table, namespace
-        return f"{namespace}{self.namespace_separator}{table}", None
+        """返回 (物理表名, schema)。当前命名空间不参与物理命名。"""
+        return table, None
+
+    # ---------------- 默认值 ----------------
+
+    @property
+    def current_timestamp_sql(self) -> str:
+        """`func.now()` 在各方言的字面量。SQLite 只认 CURRENT_TIMESTAMP。"""
+        return "now()"
 
     # ---------------- 能力 ----------------
 
@@ -88,10 +94,8 @@ class DialectAdapter(ABC):
         return None
 
     def namespace_sql(self, namespace: str) -> str | None:
-        """PG 需要 CREATE SCHEMA；MySQL/SQLite 用表前缀，返回 None。"""
-        if not namespace or not self.has(Capability.SCHEMA):
-            return None
-        return f"CREATE SCHEMA IF NOT EXISTS {self.quote(namespace)}"
+        """当前不做物理 schema 隔离，恒为 None（保留接口给 P3）。"""
+        return None
 
     @abstractmethod
     def create_index_sql(

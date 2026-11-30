@@ -1,4 +1,5 @@
 PY ?= .venv/bin/python
+PORT ?= 8000
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
 .PHONY: help install dev run test cov lint fmt type check arch test-matrix bench clean
@@ -20,10 +21,10 @@ install:
 	uv pip install -e ".[dev]"
 
 dev:
-	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --reload --port 8000
+	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --reload --port $(PORT)
 
 run:
-	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --host 0.0.0.0 --port 8000 --workers 1
+	$(PY) -m uvicorn --factory swiftapi.app.factory:create_app --host 0.0.0.0 --port $(PORT) --workers 1
 
 test:
 	$(PY) -m pytest

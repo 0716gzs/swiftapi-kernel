@@ -23,10 +23,20 @@ def _qualified(table: TableSpec, adapter: DialectAdapter) -> str:
     return adapter.qualify(table.namespace, table.name)
 
 
+def _normalized_default(default: str | None, adapter: DialectAdapter) -> str | None:
+    if not default:
+        return None
+    lowered = default.lower()
+    if "now()" in lowered or "current_timestamp" in lowered:
+        return adapter.current_timestamp_sql
+    return default
+
+
 def _column_sql(column: ColumnSpec, adapter: DialectAdapter) -> str:
     sql = f"{adapter.quote(column.name)} {column.type_sql}"
-    if column.default:
-        sql += f" DEFAULT {column.default}"
+    default = _normalized_default(column.default, adapter)
+    if default:
+        sql += f" DEFAULT {default}"
     if not column.nullable and not column.primary_key:
         sql += " NOT NULL"
     return sql

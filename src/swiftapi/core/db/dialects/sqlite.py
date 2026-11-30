@@ -22,6 +22,10 @@ class SQLiteAdapter(DialectAdapter):
         }
     )
 
+    @property
+    def current_timestamp_sql(self) -> str:
+        return "CURRENT_TIMESTAMP"
+
     def dialect_cls(self) -> Any:
         return sqlite_dialect()
 

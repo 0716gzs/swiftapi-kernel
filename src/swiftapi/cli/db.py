@@ -58,6 +58,8 @@ def revision(
     """按当前模型生成一份迁移文件（不执行）。"""
     resolved = _settings(settings)
     _import_models(models)
+    # 内核自带表（outbox / processed_event / admin_audit）必须一起进迁移
+    import swiftapi.core.framework_models  # noqa: F401
 
     adapter = get_adapter(resolved.database.dialect)
     snapshot = introspect(BaseModel.metadata, adapter)
@@ -78,7 +80,8 @@ def upgrade(
     resolved = _settings(settings)
     chain = load_chain(directory)
     if not chain:
-        console.print("没有迁移文件")
+        console.print(f"[yellow]没有迁移文件[/yellow]（目录：{directory}）")
+        console.print("先用 `swiftapi db revision --models <模块>` 生成")
         return
 
     async def _run() -> int:

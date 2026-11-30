@@ -27,6 +27,7 @@
 ```bash
 # 1) 环境：Python 3.12+、uv
 uv venv --python 3.12 .venv
+source .venv/bin/activate          # 之后 swiftapi / uvicorn 才在 PATH 里
 uv pip install -e ".[dev]"
 
 # 2) 启动（开发模式，自动重载）
@@ -328,6 +329,18 @@ tests/
 | 覆盖率 ≥ 80% | pytest-cov（当前 87.9%） |
 
 ---
+
+## 从模板生成一个项目
+
+```bash
+swiftapi new project demo --path ./services
+cd services/demo
+swiftapi db revision --models demo.models -m init --dir migrations
+SWIFTAPI__DATABASE__URL=sqlite+aiosqlite:///./demo.db swiftapi db upgrade --dir migrations
+uvicorn --factory demo.app:create_app --port 8000
+```
+
+生成的模板来自 `examples/helpdesk`（工单系统）：租户表 + 平台表、五层结构、Outbox 事件、管理后台、文档页、迁移。
 
 ## 用框架写一个真实项目（可行性验证）
 

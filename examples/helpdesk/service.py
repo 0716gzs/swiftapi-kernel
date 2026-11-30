@@ -8,8 +8,7 @@ from examples.helpdesk.models import Comment, Ticket, TicketStatus
 from examples.helpdesk.schemas import CommentCreate, TicketCreate, TicketUpdate
 from swiftapi.core.db.unit_of_work import UnitOfWork
 from swiftapi.core.errors.base import PermissionDenied
-from swiftapi.core.messaging.base import EventEnvelope
-from swiftapi.core.messaging.outbox import add_event
+from swiftapi.core.messaging.outbox import emit
 from swiftapi.core.security.principal import Principal
 from swiftapi.db import CRUDBase
 
@@ -36,13 +35,11 @@ class TicketService:
             ticket = await TICKETS.create(
                 self.uow.session, payload.model_dump(), tenant_id=tenant_id
             )
-            await add_event(
+            await emit(
                 self.uow.session,
-                EventEnvelope(
-                    event_type=TICKET_CREATED,
-                    tenant_id=tenant_id,
-                    payload={"ticket_id": str(ticket.id), "subject": ticket.subject},
-                ),
+                TICKET_CREATED,
+                {"ticket_id": str(ticket.id), "subject": ticket.subject},
+                tenant_id=tenant_id,
             )
         return ticket
 
@@ -88,13 +85,8 @@ class TicketService:
                 raise TicketNotFound(str(ticket_id))
             ticket.status = TicketStatus.CLOSED.value
             await self.uow.session.flush()
-            await add_event(
-                self.uow.session,
-                EventEnvelope(
-                    event_type=TICKET_CLOSED,
-                    tenant_id=tenant_id,
-                    payload={"ticket_id": str(ticket.id)},
-                ),
+            await emit(
+                self.uow.session, TICKET_CLOSED, {"ticket_id": str(ticket.id)}, tenant_id=tenant_id
             )
         return ticket
 
@@ -112,13 +104,11 @@ class TicketService:
                 {"ticket_id": ticket_id, "author_id": actor.subject, "body": payload.body},
                 tenant_id=tenant_id,
             )
-            await add_event(
+            await emit(
                 self.uow.session,
-                EventEnvelope(
-                    event_type=COMMENT_ADDED,
-                    tenant_id=tenant_id,
-                    payload={"ticket_id": str(ticket_id), "comment_id": str(comment.id)},
-                ),
+                COMMENT_ADDED,
+                {"ticket_id": str(ticket_id), "comment_id": str(comment.id)},
+                tenant_id=tenant_id,
             )
         return comment
 

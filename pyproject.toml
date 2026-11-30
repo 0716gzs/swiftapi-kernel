@@ -109,7 +109,7 @@ strict = true
 warn_unreachable = true
 show_error_codes = true
 files = ["src"]
-exclude = ["src/swiftapi/modules/_template"]
+exclude = ["src/swiftapi/modules/_template", "src/swiftapi/templates"]
 
 [[tool.mypy.overrides]]
 module = ["prometheus_client.*", "structlog.*", "redis.*", "aio_pika.*"]
