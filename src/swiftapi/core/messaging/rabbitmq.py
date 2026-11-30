@@ -45,6 +45,7 @@ class RabbitMQBus:
         self._channel: Any = None
         self._exchange: Any = None
         self._dlx: Any = None
+        self._main_queue: Any = None
         self._handlers: dict[str, list[Handler]] = {}
 
     # ---------------- 连接与拓扑 ----------------
@@ -63,20 +64,24 @@ class RabbitMQBus:
         )
         dead_queue = await self._channel.declare_queue("swiftapi.dead", durable=True)
         await dead_queue.bind(self._dlx, routing_key="dead")
-
-    async def _queue(self, group: str, event_types: list[str]) -> Any:
-        await self._ensure()
-        queue = await self._channel.declare_queue(
-            f"{self.exchange_name}.{group}",
+        self._main_queue = await self._channel.declare_queue(
+            f"{self.exchange_name}",
             durable=True,
             arguments={
                 "x-dead-letter-exchange": self.dlx_name,
                 "x-dead-letter-routing-key": "dead",
             },
         )
-        for event_type in event_types or ["#"]:
-            await queue.bind(self._exchange, routing_key=event_type)
-        return queue
+        await self._main_queue.bind(self._exchange, routing_key="#")
+
+    async def _queue(self) -> Any:
+        """主队列绑定 `#`：**先发布、后启动消费者**也不会丢消息（topic 交换机不存离线消息）。
+
+        `group` 参数只用于消费者标签，不再参与队列命名——
+        否则每个 group 一个新队列，早于消费者发布的消息会被交换机直接丢弃。
+        """
+        await self._ensure()
+        return self._main_queue
 
     # ---------------- 生产 ----------------
 
@@ -96,16 +101,25 @@ class RabbitMQBus:
         self._handlers.setdefault(event_type, []).append(handler)
 
     async def run_once(self, *, group: str = "swiftapi", timeout_s: float = 1.0) -> int:
-        """取一条 → 分发 → ack；处理失败 nack(requeue=False) 进死信。"""
-        queue = await self._queue(group, list(self._handlers))
-        message = await queue.get(no_ack=False, timeout=timeout_s)
+        """取一条 → 分发 → ack；处理失败 nack(requeue=False) 进死信。
+
+        注意：aio-pika 在队列为空时抛 `QueueEmpty`（而不是返回 None），
+        这里统一翻译成"没有消息"。
+        """
+        queue = await self._queue()
+        try:
+            message = await queue.get(no_ack=False, timeout=timeout_s)
+        except Exception as exc:  # QueueEmpty 在不同版本里是不同类
+            if type(exc).__name__ == "QueueEmpty":
+                return 0
+            raise
         if message is None:
             return 0
         await self._dispatch(message)
         return 1
 
     async def start(self, *, group: str = "swiftapi") -> None:
-        queue = await self._queue(group, list(self._handlers))
+        queue = await self._queue()
         async with queue.iterator() as iterator:
             async for message in iterator:
                 await self._dispatch(message)
@@ -129,8 +143,7 @@ class RabbitMQBus:
     async def purge(self) -> None:
         """测试辅助：清空业务队列与死信队列。"""
         await self._ensure()
-        for name in (f"{self.exchange_name}.swiftapi", "swiftapi.dead"):
-            queue = await self._channel.declare_queue(name, durable=True)
+        for queue in (self._main_queue, await self._channel.declare_queue("swiftapi.dead", durable=True)):
             await queue.purge()
 
     async def close(self) -> None:

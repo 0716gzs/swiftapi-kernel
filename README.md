@@ -55,9 +55,12 @@ swiftapi run --reload     # 本地启动
 ### 质量门禁
 
 ```bash
-make check    # = ruff + mypy --strict + import-linter + pytest
-make cov      # 覆盖率（当前 85.9%，门槛 85%）
+make check         # ruff + mypy --strict + import-linter + pytest
+make cov           # 覆盖率（当前 85.9%，门槛 85%）
+make test-services # 真实依赖：PG/MySQL/Redis/RabbitMQ（需本地起服务）
 ```
+
+CI 矩阵：sqlite / postgres / mysql 三轮集成，外加 redis streams 与 rabbitmq 收发/DLX（`.github/workflows/ci.yml`）。
 
 ---
 

@@ -2,7 +2,7 @@ PY ?= .venv/bin/python
 PORT ?= 8000
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch test-matrix bench clean
+.PHONY: help install dev run test cov lint fmt type check arch test-matrix test-services bench clean
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -46,6 +46,12 @@ arch:
 	.venv/bin/lint-imports
 
 check: lint type arch test
+
+# 需要本地起依赖：pg/mysql/redis/rabbitmq
+test-services:
+	SWIFTAPI_TEST_REDIS_URL=$${REDIS_URL:-redis://127.0.0.1:6379/0} \
+	SWIFTAPI_TEST_RABBITMQ_URL=$${RABBITMQ_URL:-amqp://guest:guest@127.0.0.1:5672/} \
+	$(PY) -m pytest tests/integration -q
 
 test-matrix:
 	@echo "== SQLite"; $(PY) -m pytest tests/integration -q

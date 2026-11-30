@@ -1,0 +1,86 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv pip install --system -e ".[dev]"
+      - name: lint
+        run: ruff check src examples tests
+      - name: type
+        run: mypy
+      - name: arch
+        run: lint-imports
+      - name: unit + coverage gate
+        run: pytest tests/unit --cov --cov-fail-under=85 -q
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: swift
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: swift
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U swift" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: swift
+          MYSQL_USER: swift
+          MYSQL_PASSWORD: secret
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -uroot -psecret"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 5s
+          --health-timeout 5s --health-retries 30
+    env:
+      SWIFTAPI_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      SWIFTAPI_TEST_RABBITMQ_URL: amqp://guest:guest@127.0.0.1:5672/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv pip install --system -e ".[dev]"
+      - name: sqlite
+        run: pytest tests/integration -q
+      - name: postgres
+        env:
+          SWIFTAPI_TEST_DATABASE_URL: postgresql+asyncpg://swift:secret@127.0.0.1:5432/swift
+        run: pytest tests/integration -q
+      - name: mysql
+        env:
+          SWIFTAPI_TEST_DATABASE_URL: mysql+asyncmy://swift:secret@127.0.0.1:3306/swift
+        run: pytest tests/integration -q
+      - name: e2e + generation meta-tests
+        run: pytest tests/e2e tests/integration/test_new_project.py tests/integration/test_new_resource.py -q

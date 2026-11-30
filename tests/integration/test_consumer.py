@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from tests.conftest import database_url
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.engine import Database, create_database
@@ -22,7 +23,7 @@ from swiftapi.modules.users.model.user import User  # noqa: F401 - 注册表
 async def database(tmp_path: Path) -> AsyncIterator[Database]:
     settings = Settings(
         app={"env": "test"},
-        database={"url": f"sqlite+aiosqlite:///{tmp_path}/consumer.db"},
+        database={"url": database_url(tmp_path, "consumer")},
         docs={"enabled": False},
         observability={"log_level": "ERROR", "log_format": "console"},
     )
