@@ -27,6 +27,7 @@ class ErrorCode(StrEnum):
     VERSION_CONFLICT = "VERSION_CONFLICT"
     IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED"
     IDEMPOTENCY_IN_PROGRESS = "IDEMPOTENCY_IN_PROGRESS"
+    UPLOAD_REJECTED = "UPLOAD_REJECTED"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
     RATE_LIMITED = "RATE_LIMITED"
@@ -76,6 +77,7 @@ _SPECS: Final[tuple[tuple[ErrorCode, int, str, str], ...]] = (
     (ErrorCode.METHOD_NOT_ALLOWED, 405, "Method not allowed", "method-not-allowed"),
     (ErrorCode.CONFLICT, 409, "Conflict", "conflict"),
     (ErrorCode.VERSION_CONFLICT, 409, "Version conflict", "version-conflict"),
+    (ErrorCode.UPLOAD_REJECTED, 422, "Upload rejected", "upload-rejected"),
     (ErrorCode.IDEMPOTENCY_IN_PROGRESS, 409, "Idempotency key in progress", "idempotency-in-progress"),
     (ErrorCode.IDEMPOTENCY_KEY_REUSED, 409, "Idempotency key reused", "idempotency-key-reused"),
     (ErrorCode.PAYLOAD_TOO_LARGE, 413, "Payload too large", "payload-too-large"),

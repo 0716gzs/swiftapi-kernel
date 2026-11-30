@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qsl, unquote
 
 import orjson
 
+from swiftapi.core.errors.base import PayloadTooLarge
 from swiftapi.core.errors.problem import FieldError
 from swiftapi.core.errors.validation import RequestValidationError
 from swiftapi.core.http.types import Headers, Message, Receive, Scope
@@ -78,6 +80,31 @@ class Request:
                     break
             self._body = b"".join(chunks)
         return self._body
+
+    async def iter_chunks(self, *, max_bytes: int | None = None) -> AsyncIterator[bytes]:
+        """按到达顺序吐 chunk，不整体缓冲（大文件上传用）。
+
+        `max_bytes` 超限立即抛 413 —— 调用方负责清理已写入的临时文件。
+        如果 body 已被读过（`body()`），退化为一次性返回缓存。
+        """
+        if self._body is not None:
+            if self._body:
+                yield self._body
+            return
+
+        total = 0
+        while True:
+            message: Message = await self._receive()
+            if message["type"] != "http.request":
+                break
+            chunk = bytes(message.get("body", b""))
+            if chunk:
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    raise PayloadTooLarge(f"请求体超过上限 {max_bytes} 字节")
+                yield chunk
+            if not message.get("more_body", False):
+                break
 
     async def form(self) -> dict[str, str]:
         """解析 `application/x-www-form-urlencoded`（管理后台表单用）。"""

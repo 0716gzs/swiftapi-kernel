@@ -125,6 +125,12 @@ class RequestTimeout(AppError):
     default_code = ErrorCode.TIMEOUT
 
 
+class UploadRejected(AppError):
+    """扫描钩子判定文件不合格（病毒/敏感内容）。"""
+
+    default_code = ErrorCode.UPLOAD_REJECTED
+
+
 class InvalidArgument(AppError):
     """客户端参数不合法（如排序字段不存在）——422，不是 500。"""
 
