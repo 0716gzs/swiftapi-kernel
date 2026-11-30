@@ -27,9 +27,15 @@ class RequestBodyLogMiddleware:
         self.enabled = settings.observability.log_request_body
         self.ratio = settings.observability.log_request_body_sample_ratio
         self.max_chars = settings.observability.log_request_body_max_chars
-        self.max_per_minute = settings.observability.log_request_body_max_per_minute
+        # 预算是集群口径：均摊到副本，至少保留 1 条/分钟（否则等于关闭）
+        self.cluster_budget = settings.observability.log_request_body_max_per_minute
+        self.replicas = settings.observability.log_request_body_replicas
+        self.max_per_minute = (
+            0 if self.cluster_budget <= 0 else max(1, self.cluster_budget // self.replicas)
+        )
         self.extra_keys = frozenset(key.lower() for key in settings.observability.log_mask_keys)
-        self._window_started = 0.0
+        # 错峰：多副本不要在同一秒一起重置窗口
+        self._window_started = time.monotonic() - random.uniform(0, 60)
         self._window_count = 0
         self._budget_warned = False
 
@@ -102,6 +108,8 @@ class RequestBodyLogMiddleware:
                 logger.warning(
                     "http.body.budget_exceeded",
                     limit_per_minute=self.max_per_minute,
+                    cluster_budget=self.cluster_budget,
+                    replicas=self.replicas,
                     hint="调大 log_request_body_max_per_minute 或降低采样比例",
                 )
                 self._budget_warned = True

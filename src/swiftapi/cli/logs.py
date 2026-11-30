@@ -68,6 +68,7 @@ def estimate(
     qps: float = typer.Option(1000, "--qps", help="峰值 QPS"),
     ratio: float | None = typer.Option(None, "--ratio", help="采样比例，默认取配置"),
     avg_bytes: int = typer.Option(400, "--avg-bytes", help="单条日志估算字节"),
+    replicas: int | None = typer.Option(None, "--replicas", help="副本数，默认取配置"),
     settings: str | None = typer.Option(None, "--settings", "-s"),
 ) -> None:
     """估算请求体日志的写入量，以及是否会撞到每分钟预算。"""
@@ -79,12 +80,15 @@ def estimate(
         ratio=used_ratio,
         avg_bytes=avg_bytes,
         max_per_minute=obs.log_request_body_max_per_minute,
+        replicas=obs.log_request_body_replicas if replicas is None else replicas,
     )
 
     console.print(f"峰值 QPS      : {volume.qps}")
     console.print(f"采样比例      : {volume.ratio:.2%}")
     console.print(f"理论条/秒     : {volume.sampled_per_second}")
-    console.print(f"预算条/秒     : {volume.budget_per_second or '不限'}")
+    console.print(f"副本数        : {volume.replicas}")
+    console.print(f"预算条/秒     : {volume.budget_per_second or '不限'}（集群）")
+    console.print(f"每副本条/秒   : {volume.per_replica_budget or '不限'}")
     console.print(f"实际条/秒     : {volume.effective_per_second}")
     console.print(f"实际条/天     : {volume.effective_per_day:,}")
     console.print(f"估算体积/天   : {volume.bytes_per_day / 1024 / 1024:.1f} MB")

@@ -319,12 +319,17 @@ swiftapi logs archive --force   # 立即归档
 "log_mask_keys": ["身份证号", "bankAccount", "passport_no"],
 ```
 
-**写入预算**：`log_request_body_max_per_minute`（默认 600，0=不限）。
-高 QPS 下按分钟截断，并在该分钟首次超限时打一条 `http.body.budget_exceeded` 警告。
+**写入预算**：`log_request_body_max_per_minute`（**集群口径**，默认 600，0=不限）。
+多副本时按 `log_request_body_replicas` 均摊（每副本至少 1 条/分钟），窗口起点随机错峰；
+该分钟首次超限打一条 `http.body.budget_exceeded` 警告。
+
+> 为什么不精确：跨副本精确计数要么上 Redis（给日志加外部依赖），要么做分布式令牌桶（复杂度不成比例）。
+> 均摊是近似——留 10~20% 余量即可，日志不是计费。
 
 ```bash
-swiftapi logs estimate --qps 1000
-# 理论条/秒 50 → 预算 10 → 实际 10 条/秒 = 864,000 条/天 ≈ 330 MB/天（会截断）
+swiftapi logs estimate --qps 1000                 # 单副本
+swiftapi logs estimate --qps 3000 --replicas 3    # 三副本：每副本 3.33 条/秒
+# 理论条/秒 150 → 集群预算 10 → 实际 10 条/秒 = 864,000 条/天 ≈ 330 MB/天（会截断）
 ```
 
 上线前用这条命令核对：**理论采样量 > 预算** 时，要么调大预算，要么降低采样比例。

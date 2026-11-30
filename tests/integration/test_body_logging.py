@@ -156,3 +156,34 @@ async def test_minute_budget_caps_logging(tmp_path: Path, _restore_logging: None
     text = _read(tmp_path / "logs" / "app.log")
     assert text.count('"http.body"') == 1
     assert "budget_exceeded" in text
+
+
+async def test_budget_is_divided_by_replicas(tmp_path: Path, _restore_logging: None) -> None:
+    """集群预算 3/分钟 + 3 副本 → 单副本只允许 1 条/分钟。"""
+    base = _settings(tmp_path, ratio=1.0)
+    settings = base.model_copy(
+        update={
+            "observability": base.observability.model_copy(
+                update={
+                    "log_request_body_max_per_minute": 3,
+                    "log_request_body_replicas": 3,
+                }
+            )
+        }
+    )
+    app = build_app(settings, include_builtin_modules=False)
+
+    @app.post("/echo")
+    async def echo(payload: Payload) -> dict[str, bool]:
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://t"
+    ) as client:
+        for _ in range(3):
+            assert (await client.post("/echo", json={"password": "x"})).status_code == 200
+    _flush()
+
+    text = _read(tmp_path / "logs" / "app.log")
+    assert text.count('"http.body"') == 1, "单副本预算 = 3/3 = 1 条/分钟"
+    assert '"replicas":3' in text or '"replicas": 3' in text
