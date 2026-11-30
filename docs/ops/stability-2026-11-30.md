@@ -97,6 +97,44 @@ tasks : 1 -> 1        # 无悬挂协程
 
 **结论**：SQLite 定位为开发/单机低并发；生产用 PG，`pool_size` 建议 20（并发 20 时 p50 从 6.1→约 7ms 内稳定，再大无收益）。
 
+## 2.5 多进程 / 多副本（本轮新增）
+
+用真实 `uvicorn --workers 4` + Redis 共享计数验证（100 个并发请求，`ip_rps=5`）：
+
+| 缓存后端 | 放行数 | 说明 |
+|---|---|---|
+| `redis` | **5** | 与配置一致，计数跨进程原子（counter 依次 1..5，命中 3 个 worker） |
+| `memory`（默认） | **20** | 4 个 worker 各 5/s，实际配额被放大 4 倍 |
+
+**结论**：限流要精确，多进程必须使用共享缓存。
+已在 `RateLimitMiddleware` 启动时告警 `rate_limit.per_process_counter`（带 workers 与修法）。
+
+## 2.6 Soak（本轮新增）
+
+`tests/perf/stability.py --duration 90`（并发 8，持续 90 秒）：
+
+| 指标 | 值 |
+|---|---|
+| 请求数 | 73,995 |
+| 吞吐 | 822 rps |
+| 错误 | 0 |
+| RSS 起/止 | 101.59 → 101.59 MB |
+| 增长斜率 | **0.00 MB/min** |
+
+长跑 1 小时用 `--duration 3600`；采样点每 5 秒一个，直接看斜率。
+
+## 2.7 故障注入（本轮新增，`tests/security/test_fault_injection.py`）
+
+| 故障 | 期望 | 实测 |
+|---|---|---|
+| 数据库连不上 | 503 `DEPENDENCY_UNAVAILABLE`，且不泄漏 SQL/DSN | 通过（此前是 500 + 堆栈） |
+| Redis 不可用 | 限流降级为进程内计数，不 500 | 通过（3/3 均 200） |
+| 磁盘满（ENOSPC） | 报错且**不留临时文件** | 通过 |
+| 归档目录不可写 | 只告警，不删除原日志、不抛异常 | 通过 |
+
+> 修了一处：`ConnectionRefusedError`（asyncpg 连不上时抛的）此前没被映射，
+> 直接落到 500；现在与 `DBAPIError` 一起映射为 503，且详情固定文案。
+
 ## 3. 复现方式
 
 ```bash

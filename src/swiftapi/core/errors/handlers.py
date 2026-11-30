@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Final, Protocol
 
 import structlog
+from sqlalchemy.exc import DBAPIError as _DatabaseError
 
 from swiftapi.core.errors.base import AppError
 from swiftapi.core.errors.codes import ErrorCode
@@ -48,6 +49,24 @@ def problem_response(
         status_code=int(payload["status"]),
         headers=headers,
         media_type=PROBLEM_MEDIA_TYPE,
+    )
+
+
+async def database_error_handler(request: Request, exc: BaseException) -> Response:
+    """数据库不可用 → 503，而不是 500。
+
+    绝不能回显 `str(exc)`：SQLAlchemy 的异常文本里带完整 SQL 和参数值。
+    """
+    logger.error(
+        "db.unavailable",
+        error=type(exc).__name__,
+        path=request.path,
+        exc_info=exc,
+    )
+    return problem_response(
+        ErrorCode.DEPENDENCY_UNAVAILABLE,
+        detail="数据库暂不可用，请稍后重试",
+        instance=request.path,
     )
 
 
@@ -110,4 +129,7 @@ def register_exception_handlers(app: _ExceptionHandlerHost) -> None:
     """注册顺序即匹配顺序：越具体的类型越靠前，Exception 兜底最后。"""
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(_DatabaseError, database_error_handler)
+    # asyncpg 在"连不上"时直接抛 ConnectionRefusedError（不是 DBAPIError）
+    app.add_exception_handler(ConnectionError, database_error_handler)
     app.add_exception_handler(Exception, unhandled_handler)

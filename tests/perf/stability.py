@@ -134,6 +134,70 @@ async def _run_load(app, *, total: int, concurrency: int) -> dict[str, object]:
     }
 
 
+def _rss_mb() -> float:
+    """当前进程 RSS（MB）。macOS 的 ru_maxrss 是字节，Linux 是 KB。"""
+    import resource
+    import sys
+
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return value / (1024 * 1024) if sys.platform == "darwin" else value / 1024
+
+
+async def _soak(app, *, seconds: int, concurrency: int, interval: float = 5.0) -> dict[str, object]:
+    """固定并发跑 N 秒，每 interval 秒采一次 RSS，给出增长斜率。"""
+    import gc
+
+    transport = httpx.ASGITransport(app=app)
+    stop_at = time.perf_counter() + seconds
+    latencies: list[float] = []
+    errors: Counter[str] = Counter()
+    samples: list[tuple[float, float]] = []
+    lock = asyncio.Lock()
+
+    async def worker() -> None:
+        async with httpx.AsyncClient(transport=transport, base_url="http://soak") as client:
+            while time.perf_counter() < stop_at:
+                started = time.perf_counter()
+                try:
+                    response = await client.get("/api/items")
+                    if response.status_code >= 500:
+                        errors[str(response.status_code)] += 1
+                except Exception as exc:
+                    errors[type(exc).__name__] += 1
+                async with lock:
+                    latencies.append((time.perf_counter() - started) * 1000)
+
+    async def sampler() -> None:
+        while time.perf_counter() < stop_at:
+            gc.collect()
+            samples.append((time.perf_counter(), _rss_mb()))
+            await asyncio.sleep(interval)
+
+    gc.collect()
+    started_rss = _rss_mb()
+    await asyncio.gather(worker_loop := asyncio.create_task(_workers(worker, concurrency)), sampler())
+    del worker_loop
+    first = samples[0][1] if samples else started_rss
+    last = samples[-1][1] if samples else started_rss
+    growth = last - first
+    slope = growth / max(seconds / 60, 1e-9)
+    return {
+        "seconds": seconds,
+        "requests": len(latencies),
+        "rps": round(len(latencies) / seconds, 1),
+        "errors": dict(errors),
+        "rss_start_mb": round(started_rss, 2),
+        "rss_end_mb": round(last, 2),
+        "rss_growth_mb": round(growth, 2),
+        "rss_slope_mb_per_min": round(slope, 3),
+        "samples": [(round(t - samples[0][0], 1), round(v, 1)) for t, v in samples] if samples else [],
+    }
+
+
+async def _workers(worker, concurrency: int) -> None:
+    await asyncio.gather(*[worker() for _ in range(concurrency)])
+
+
 async def _lifecycle_cycles(tmp_path: Path, cycles: int) -> dict[str, int]:
     gc.collect()
     fd_before = _fds()
@@ -160,6 +224,7 @@ async def main() -> None:
     parser.add_argument("--requests", type=int, default=2000)
     parser.add_argument("--concurrency", type=int, default=20)
     parser.add_argument("--cycles", type=int, default=20)
+    parser.add_argument("--duration", type=int, default=0, help="soak 秒数（0=不跑）")
     parser.add_argument("--tmp", type=Path, default=Path("/tmp/swiftapi-stability"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -176,6 +241,13 @@ async def main() -> None:
     await app.state.database.aclose()
     await app.state.outbound.aclose()
 
+    soak: dict[str, object] | None = None
+    if args.duration > 0:
+        soak_app = await _build(args.tmp / "soak")
+        soak = await _soak(soak_app, seconds=args.duration, concurrency=max(4, args.concurrency // 4))
+        await soak_app.state.database.aclose()
+        await soak_app.state.outbound.aclose()
+
     lifecycle = await _lifecycle_cycles(args.tmp / "cycle", args.cycles)
 
     report = {
@@ -184,6 +256,7 @@ async def main() -> None:
         "memory_current_mb": round(current / 1024 / 1024, 2),
         "memory_peak_mb": round(peak / 1024 / 1024, 2),
         "lifecycle": lifecycle,
+        "soak": soak,
     }
     if args.json:
         import json
@@ -196,6 +269,11 @@ async def main() -> None:
         print(f"  {key:10}: {result[key]}")
     print(f"  throughput: {report['throughput_rps']} rps")
     print(f"  memory    : current {report['memory_current_mb']} MB / peak {report['memory_peak_mb']} MB")
+    if soak:
+        print("== Soak ==")
+        for key in ("seconds", "requests", "rps", "rss_start_mb", "rss_end_mb", "rss_growth_mb", "rss_slope_mb_per_min"):
+            print(f"  {key:20}: {soak[key]}")
+        print(f"  errors              : {soak['errors']}")
     print("== 生命周期 ==")
     print(f"  fd        : {lifecycle['fd_before']} -> {lifecycle['fd_after']}")
     print(f"  tasks     : {lifecycle['tasks_before']} -> {lifecycle['tasks_after']}")

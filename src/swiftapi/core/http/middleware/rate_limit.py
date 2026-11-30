@@ -16,7 +16,10 @@ from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.errors.handlers import problem_response
 from swiftapi.core.http.request import Request
 from swiftapi.core.http.types import ASGIApp, Receive, Scope, Send
+from swiftapi.core.observability.logging import get_logger
 from swiftapi.core.security.principal import Principal
+
+logger = get_logger("swiftapi.rate_limit")
 
 
 class RateLimitMiddleware:
@@ -25,6 +28,13 @@ class RateLimitMiddleware:
         self.settings = settings
         self.cache = cache
         self._local: dict[str, tuple[int, int]] = {}
+        if isinstance(cache, NullCache) and settings.server.workers > 1:
+            # 进程内计数在多 worker 下会被放大 N 倍（N = worker 数）
+            logger.warning(
+                "rate_limit.per_process_counter",
+                workers=settings.server.workers,
+                hint="多进程部署请启用共享缓存（cache.backend=redis），否则实际配额 = rps × workers",
+            )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not self.settings.security.rate_limit.enabled:
