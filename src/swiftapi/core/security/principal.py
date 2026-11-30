@@ -30,6 +30,7 @@ class Principal:
     subject: UUID
     roles: frozenset[str] = field(default_factory=frozenset)
     tenant_id: UUID | None = None
+    tenants: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def permissions(self) -> frozenset[str]:

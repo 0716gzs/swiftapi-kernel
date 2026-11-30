@@ -61,6 +61,27 @@ class TenantMiddleware:
             await self.app(scope, receive, send)
             return
 
+        principal = request.state.get("principal")
+        if principal is not None:
+            allowed: frozenset[str] = getattr(principal, "tenants", frozenset())
+            claim = request.state.get("tenant_claim")
+            if claim and claim != context.slug:
+                response = problem_response(
+                    ErrorCode.TENANT_MISMATCH,
+                    detail="令牌租户与请求租户不一致",
+                    instance=request.path,
+                )
+                await response(scope, receive, send)
+                return
+            if allowed and context.slug not in allowed:
+                response = problem_response(
+                    ErrorCode.TENANT_MISMATCH,
+                    detail="无权访问该租户",
+                    instance=request.path,
+                )
+                await response(scope, receive, send)
+                return
+
         request.state["tenant"] = context
         token = bind_tenant(context)
         try:

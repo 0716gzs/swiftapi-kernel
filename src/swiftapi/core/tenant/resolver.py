@@ -37,7 +37,7 @@ class TenantResolverService:
             if root and host.endswith(f".{root}"):
                 return self.catalog.get(host[: -(len(root) + 1)])
 
-        if TenantResolver.HEADER in sources:
+        if TenantResolver.HEADER in sources and self.settings.tenant.trust_header:
             slug = request.headers.get(self.settings.tenant.header_name)
             if slug:
                 return self.catalog.get(slug)

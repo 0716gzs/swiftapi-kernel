@@ -51,7 +51,9 @@ class AuthMiddleware:
             return
 
         request.state["principal"] = Principal(
-            subject=claims.subject, roles=claims.roles
+            subject=claims.subject,
+            roles=claims.roles,
+            tenants=claims.tenant_slugs,
         )
         if claims.tenant_slug:
             request.state["tenant_claim"] = claims.tenant_slug

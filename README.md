@@ -270,6 +270,18 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 - 422 **不回显原始输入值**（防止密码进日志/响应）；
 - 500 只回固定文案，堆栈只进日志。
 
+### 3.1 安全默认值（2026-11-30 审计后）
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `tenant.trust_header` | `false` | 只有网关会剥离客户端头时才可开启；否则任意调用方能切租户 |
+| `security.csrf_secret` | 未设 | 未设时回退 `jwt_private_key`；生产两者都缺 → 启动失败 |
+| 限流键 | 已解析租户/主体/IP | 不读原始 `X-Tenant-Id`；缓存关闭时用进程内计数 |
+| CSV 导出 | 中和公式 | `= + - @` 开头加单引号 |
+| 幂等并发 | 409 重试 | 不返回 500，不重复写 |
+
+完整报告：[docs/security/audit-2026-11-30.md](docs/security/audit-2026-11-30.md)。
+
 ### 4. 可观测性（`core/observability`）
 
 **日志四路分流**（`log_to_file=true` 时写入 `log_dir`，默认 `logs/`）：

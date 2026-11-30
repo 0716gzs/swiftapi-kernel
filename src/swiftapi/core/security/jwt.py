@@ -17,6 +17,7 @@ class Claims:
     subject: UUID
     roles: frozenset[str] = field(default_factory=frozenset)
     tenant_slug: str | None = None
+    tenant_slugs: frozenset[str] = field(default_factory=frozenset)
     expires_at: datetime | None = None
 
 
@@ -61,10 +62,16 @@ class JwtVerifier:
             raise Unauthenticated("令牌缺少合法 sub") from exc
 
         roles = payload.get("roles") or []
+        raw_tenants = payload.get("tenants") or []
+        slugs = {str(item) for item in raw_tenants} if isinstance(raw_tenants, (list, tuple)) else set()
+        tenant_slug = payload.get("tid")
+        if tenant_slug:
+            slugs.add(str(tenant_slug))
         return Claims(
             subject=subject,
             roles=frozenset(str(role) for role in roles),
-            tenant_slug=payload.get("tid"),
+            tenant_slug=tenant_slug,
+            tenant_slugs=frozenset(slugs),
         )
 
 

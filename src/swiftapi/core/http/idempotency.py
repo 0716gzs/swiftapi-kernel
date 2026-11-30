@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel as PydanticModel
 from sqlalchemy import Index, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -110,7 +111,14 @@ async def remember(
             created_at=datetime.now(UTC),
         )
     )
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # 并发同 key：另一个请求已写入 → 让调用方重试（重试会命中回放）
+        raise Conflict(
+            "同一 Idempotency-Key 正在处理，请稍后重试",
+            code=ErrorCode.IDEMPOTENCY_IN_PROGRESS,
+        ) from exc
 
 
 def replay_response(record: IdempotencyKey) -> Response:

@@ -39,7 +39,12 @@ def settings(tmp_path) -> Settings:
     return Settings(
         app={"env": "test"},
         database={"url": database_url(tmp_path, "users")},
-        tenant={"enabled": True, "resolver": ["header"], "default_slug": "acme"},
+        tenant={
+            "enabled": True,
+            "resolver": ["header"],
+            "trust_header": True,  # 测试模拟"可信网关已剥离客户端头"
+            "default_slug": "acme",
+        },
         observability={"log_level": "WARNING", "log_format": "console"},
         docs={"enabled": False},
     )

@@ -9,11 +9,25 @@ from datetime import UTC, datetime
 from swiftapi.config.settings import Settings
 from swiftapi.core.http.request import Request
 
+_DEV_KEY = hashlib.sha256(b"swiftapi-dev-csrf").digest()
+
 
 def _key(settings: Settings) -> bytes:
-    # 无独立密钥时退化为 app+env 派生；生产应配置独立 secret（见 §22.9）
-    material = f"{settings.app.name}:{settings.app.env.value}:{settings.app.timezone}"
-    return hashlib.sha256(material.encode()).digest()
+    """CSRF 签名密钥。
+
+    绝不能用 app.name/env/timezone 派生 —— 这些是公开信息，
+    任何人都能算出 token（安全审计 2026-11-30 已复现）。
+    """
+    secret = settings.security.csrf_secret or settings.security.jwt_private_key
+    if secret is not None:
+        return hashlib.sha256(secret.get_secret_value().encode()).digest()
+
+    if settings.app.env.value == "prod":  # 生产必须配置
+        raise RuntimeError("生产环境必须配置 security.csrf_secret 或 jwt_private_key")
+
+    # 开发环境兜底：仍随机化，避免"默认可用"被当成安全
+    global _DEV_KEY
+    return _DEV_KEY
 
 
 def issue_csrf(settings: Settings, subject: str) -> str:

@@ -156,6 +156,9 @@ class TenantSettings(ConfigGroup):
         default_factory=lambda: [TenantResolver.JWT, TenantResolver.HEADER]
     )
     header_name: str = "x-tenant-id"
+    # 只有确认网关会剥离客户端自带的租户头时才可开启（见 docs/security/…）；
+    # 默认关闭，否则任何调用方都能靠改请求头切租户。
+    trust_header: bool = False
     path_prefix: str = "/t/{tenant}"
     root_domain: str | None = None
     require_resolved: bool = True
@@ -205,6 +208,8 @@ class SecuritySettings(ConfigGroup):
     jwt_algorithm: JwtAlgorithm = JwtAlgorithm.RS256
     jwt_public_key: SecretStr | None = None
     jwt_private_key: SecretStr | None = None
+    # CSRF HMAC 密钥；未配置时回退到 jwt_private_key（生产必须二选一）
+    csrf_secret: SecretStr | None = None
     jwt_issuer: str = "swiftapi"
     jwt_audience: str = "swiftapi"
     jwks_url: str | None = None

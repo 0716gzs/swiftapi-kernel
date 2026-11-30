@@ -44,6 +44,13 @@ button{margin-top:16px;padding:8px 14px;border:0;border-radius:6px;background:#0
 """
 
 
+def _csv_cell(value: object) -> object:
+    """中和 CSV 公式注入：以 = + - @ 开头的单元格加前缀单引号。"""
+    if isinstance(value, str) and value[:1] in {"=", "+", "-", "@", "\t", "\r"}:
+        return "'" + value
+    return value
+
+
 def _page(title: str, body: str) -> str:
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
@@ -153,8 +160,12 @@ def build_admin_router(
         item = registry.get(slug)
         if item is None:
             raise NotFound(f"未注册的后台模型: {slug}")
+        try:
+            parsed_id = UUID(obj_id)
+        except ValueError as exc:
+            raise NotFound(f"{slug}/{obj_id} 不存在") from exc
         async with uow:
-            row = await uow.session.get(item.model, UUID(obj_id))
+            row = await uow.session.get(item.model, parsed_id)
             if row is None:
                 raise NotFound(f"{slug}/{obj_id} 不存在")
             body = _render_form(item, row, issue_csrf(settings, str(principal.subject)), principal)
@@ -184,8 +195,12 @@ def build_admin_router(
             {key: value for key, value in form.items() if key != "csrf" and value != ""}
         )
         changes: dict[str, Any] = {}
+        try:
+            parsed_id = UUID(obj_id)
+        except ValueError as exc:
+            raise NotFound(f"{slug}/{obj_id} 不存在") from exc
         async with uow:
-            row = await uow.session.get(item.model, UUID(obj_id))
+            row = await uow.session.get(item.model, parsed_id)
             if row is None:
                 raise NotFound(f"{slug}/{obj_id} 不存在")
             before = {key: getattr(row, key, None) for key in data.model_fields_set}
@@ -269,7 +284,7 @@ def build_admin_router(
         writer = csv.writer(buffer)
         writer.writerow(item.list_fields)
         for row in rows:
-            writer.writerow([getattr(row, field, "") for field in item.list_fields])
+            writer.writerow([_csv_cell(getattr(row, field, "")) for field in item.list_fields])
         return Response(
             buffer.getvalue().encode("utf-8"),
             media_type="text/csv; charset=utf-8",

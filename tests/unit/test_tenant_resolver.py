@@ -9,7 +9,7 @@ from swiftapi.core.tenant.resolver import TenantResolverService
 
 
 def _settings(**tenant) -> Settings:
-    base = {"enabled": True, "resolver": ["jwt", "path", "header"]}
+    base = {"enabled": True, "resolver": ["jwt", "path", "header"], "trust_header": True}
     base.update(tenant)
     return Settings(app={"env": "test"}, tenant=base, docs={"enabled": False})
 

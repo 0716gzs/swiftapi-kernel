@@ -11,6 +11,7 @@ import time
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.cache.base import CacheBackend
+from swiftapi.core.cache.null import NullCache
 from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.errors.handlers import problem_response
 from swiftapi.core.http.request import Request
@@ -53,9 +54,10 @@ class RateLimitMiddleware:
 
     def _identity_and_limit(self, request: Request) -> tuple[str, int]:
         limits = self.settings.security.rate_limit
-        tenant_slug = request.state.get("tenant_claim") or request.headers.get(
-            self.settings.tenant.header_name
-        )
+        # 只信任已解析的租户（中间件顺序保证 tenant 已就绪）；
+        # 绝不能直接读 X-Tenant-Id —— 攻击者换头就是一个新桶。
+        context = request.state.get("tenant")
+        tenant_slug = getattr(context, "slug", None) or request.state.get("tenant_claim")
         if tenant_slug:
             return f"t:{tenant_slug}", limits.tenant_rps
 
@@ -67,18 +69,25 @@ class RateLimitMiddleware:
         return f"ip:{client[0] if client else 'unknown'}", limits.ip_rps
 
     async def _increment(self, key: str, window: int) -> int:
+        if isinstance(self.cache, NullCache):
+            # 缓存关闭时不能调 NullCache.incr（它恒返回 1，限流会静默失效）
+            return self._local_increment(key, window)
         try:
             return await self.cache.incr(key, ttl_s=2)
         except Exception:
             # 缓存不可用：降级为进程内计数（宁有限流也不放行洪水）
-            current_window, count = self._local.get(key, (window, 0))
-            if current_window != window:
-                count = 0
-            count += 1
-            self._local[key] = (window, count)
-            if len(self._local) > 10_000:
-                self._local.clear()
-            return count
+            return self._local_increment(key, window)
+
+    def _local_increment(self, key: str, window: int) -> int:
+        current_window, count = self._local.get(key, (window, 0))
+        if current_window != window:
+            count = 0
+        count += 1
+        self._local[key] = (window, count)
+        if len(self._local) > 10_000:
+            # 粗暴但安全的兜底：内存不能被键撑爆
+            self._local.clear()
+        return count
 
 
 __all__ = ["RateLimitMiddleware"]
