@@ -279,6 +279,9 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 | 限流键 | 已解析租户/主体/IP | 不读原始 `X-Tenant-Id`；缓存关闭时用进程内计数 |
 | CSV 导出 | 中和公式 | `= + - @` 开头加单引号 |
 | 幂等并发 | 409 重试 | 不返回 500，不重复写 |
+| 上传 | `save_upload()` | 文件名净化 + 随机名 + resolve 校验 + 大小/类型限制 |
+| 出站 | `OutboundClient` 默认禁内网 | 拦截 localhost/私网/链路本地/元数据/非 http(s) |
+| 排序参数 | 列白名单 | 非法字段返回 422，不进入 SQL |
 
 完整报告：[docs/security/audit-2026-11-30.md](docs/security/audit-2026-11-30.md)。
 

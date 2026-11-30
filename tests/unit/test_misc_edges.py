@@ -12,6 +12,7 @@ from swiftapi.config.environments import env_label, is_local, is_production
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.docs.tsgen import generate_typescript
+from swiftapi.core.errors.base import AppError
 from swiftapi.db import BaseModel, ShortText, TenantScopedModel, UUIDType
 
 
@@ -90,11 +91,11 @@ async def test_crud_helpers_and_guards(tmp_path) -> None:
             assert await crud.exists(session, tenant_id=tenant, name="b") is False
             assert (await crud.get_or_raise(session, created.id, tenant_id=tenant)).id == created.id
 
-            with pytest.raises(ValueError):
+            with pytest.raises(AppError):
                 await crud.create(session, {"nope": 1}, tenant_id=tenant)
-            with pytest.raises(ValueError):
+            with pytest.raises(AppError):
                 await crud.update(session, created, {"nope": 1})
-            with pytest.raises(ValueError):
+            with pytest.raises(AppError):
                 await crud.list(session, tenant_id=tenant, order_by="-nope")
 
             await crud.delete(session, created, soft=False)

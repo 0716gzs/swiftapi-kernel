@@ -125,6 +125,12 @@ class RequestTimeout(AppError):
     default_code = ErrorCode.TIMEOUT
 
 
+class InvalidArgument(AppError):
+    """客户端参数不合法（如排序字段不存在）——422，不是 500。"""
+
+    default_code = ErrorCode.VALIDATION_ERROR
+
+
 class FeatureNotImplemented(AppError):
     """显式占位：接口已注册但业务未实现（501，而不是假装 200）。"""
 

@@ -17,7 +17,7 @@ from swiftapi.config.settings import Settings
 from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.db.engine import Database, create_database
 from swiftapi.core.db.unit_of_work import UnitOfWork
-from swiftapi.core.errors.base import TenantRequired
+from swiftapi.core.errors.base import AppError, TenantRequired
 from swiftapi.core.http import Depends
 from swiftapi.db import (
     BaseModel,
@@ -128,7 +128,7 @@ async def test_list_pagination_and_filter(database: Database, crud: WidgetCRUD) 
 
 async def test_unknown_filter_rejected(database: Database, crud: WidgetCRUD) -> None:
     async with database.session_factory() as session:
-        with pytest.raises(ValueError):
+        with pytest.raises((ValueError, AppError)):
             await crud.list(session, tenant_id=TENANT_A, filters={"nope": 1})
 
 

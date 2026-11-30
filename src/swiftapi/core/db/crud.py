@@ -18,7 +18,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from swiftapi.core.db.base_model import BaseModel
-from swiftapi.core.errors.base import NotFound, TenantRequired
+from swiftapi.core.errors.base import InvalidArgument, NotFound, TenantRequired
 from swiftapi.core.observability.logging import CRUD_LOGGER, get_logger
 
 MAX_LIMIT = 100
@@ -54,7 +54,7 @@ class CRUDBase[ModelT: BaseModel]:
     def _filtered(self, stmt: Select[Any], filters: Mapping[str, Any] | None) -> Select[Any]:
         for key, value in (filters or {}).items():
             if key not in self._columns:
-                raise ValueError(f"未知过滤字段: {key}（{self.model.__name__}）")
+                raise InvalidArgument(f"未知过滤字段: {key}（{self.model.__name__}）")
             stmt = stmt.where(getattr(self._entity, key) == value)
         return stmt
 
@@ -66,7 +66,7 @@ class CRUDBase[ModelT: BaseModel]:
             descending = clause.startswith("-")
             name = clause[1:] if descending else clause
             if name not in self._columns:
-                raise ValueError(f"未知排序字段: {name}（{self.model.__name__}）")
+                raise InvalidArgument(f"未知排序字段: {name}（{self.model.__name__}）")
             column = getattr(self._entity, name)
             stmt = stmt.order_by(column.desc() if descending else column.asc())
         return stmt
@@ -151,7 +151,7 @@ class CRUDBase[ModelT: BaseModel]:
         )
         unknown = set(data) - self._columns
         if unknown:
-            raise ValueError(f"未知字段: {sorted(unknown)}（{self.model.__name__}）")
+            raise InvalidArgument(f"未知字段: {sorted(unknown)}（{self.model.__name__}）")
         scoped_tenant = self._tenant_id(tenant_id)
         if scoped_tenant is not None:
             data.setdefault("tenant_id", scoped_tenant)
@@ -181,7 +181,7 @@ class CRUDBase[ModelT: BaseModel]:
         protected = {"id", "tenant_id", "created_at"}
         unknown = set(data) - self._columns
         if unknown:
-            raise ValueError(f"未知字段: {sorted(unknown)}（{self.model.__name__}）")
+            raise InvalidArgument(f"未知字段: {sorted(unknown)}（{self.model.__name__}）")
         for key, value in data.items():
             if key in protected:
                 continue
