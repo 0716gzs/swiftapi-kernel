@@ -125,6 +125,12 @@ class RequestTimeout(AppError):
     default_code = ErrorCode.TIMEOUT
 
 
+class FeatureNotImplemented(AppError):
+    """显式占位：接口已注册但业务未实现（501，而不是假装 200）。"""
+
+    default_code = ErrorCode.NOT_IMPLEMENTED
+
+
 class InternalError(AppError):
     default_code = ErrorCode.INTERNAL_ERROR
     default_expose = False

@@ -342,6 +342,16 @@ uvicorn --factory demo.app:create_app --port 8000
 
 生成的模板来自 `examples/helpdesk`（工单系统）：租户表 + 平台表、五层结构、Outbox 事件、管理后台、文档页、迁移。
 
+## 在项目里加一个接口
+
+```bash
+swiftapi new endpoint assign_ticket --project demo --method POST \
+  --route "/tickets/{ticket_id}/assign" --prefix "/tickets"
+```
+
+生成自包含文件（schema + router + handler），**不需要改 app.py**；默认返回 501，实现后即生效。
+详见 [docs/guide/add-endpoint.md](docs/guide/add-endpoint.md)。
+
 ## 用框架写一个真实项目（可行性验证）
 
 `examples/helpdesk`（工单系统，8 文件 / ~420 行）覆盖：租户表 + 平台表、五层结构、Outbox 事件、后台、文档、迁移。

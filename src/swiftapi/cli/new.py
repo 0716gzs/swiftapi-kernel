@@ -10,7 +10,10 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from swiftapi.cli.endpoint import create_endpoint
+
 new_app = typer.Typer(help="脚手架：生成项目骨架", no_args_is_help=True)
+new_app.command("endpoint")(create_endpoint)
 console = Console()
 
 
@@ -30,19 +33,22 @@ def project(
         console.print(f"[red]目录已存在: {destination}（加 --force 覆盖）[/red]")
         raise typer.Exit(code=1)
 
-    template_root = files("swiftapi.templates").joinpath("project")
+    # 模板在安装后始终是磁盘上的真实目录（wheel 解包到 site-packages）
+    template_root = Path(str(files("swiftapi.templates").joinpath("project")))
     destination.mkdir(parents=True, exist_ok=True)
     written = 0
-    for entry in template_root.iterdir():
-        if not entry.name.endswith(".py"):
-            continue
+    for entry in sorted(template_root.rglob("*.py")):
+        relative = entry.relative_to(template_root)
         content = (
             entry.read_text(encoding="utf-8")
             .replace("__PROJECT__", name)
             .replace('__module_schema__ = "helpdesk"', f'__module_schema__ = "{name}"')
+            .replace("helpdesk:", f"{name}:")
             .replace('"title": "Helpdesk API"', f'"title": "{name} API"')
         )
-        (destination / entry.name).write_text(content, encoding="utf-8")
+        target_file = destination / relative
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_text(content, encoding="utf-8")
         written += 1
 
     readme = destination / "README.md"

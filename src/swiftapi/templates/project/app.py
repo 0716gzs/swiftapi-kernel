@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from __PROJECT__ import models  # noqa: F401 - 注册模型
 from __PROJECT__.api import router as tickets_router
+from __PROJECT__.endpoints import load_routers
 from __PROJECT__.events import register_consumer
 from __PROJECT__.models import Ticket
 from __PROJECT__.schemas import TicketUpdate
@@ -31,6 +32,10 @@ def create_app(settings: Settings | None = None) -> App:
         include_builtin_modules=False,
         extra_routers=(tickets_router,),
     )
+
+    # 项目自有端点（`swiftapi new endpoint` 生成的都在这里）
+    for router in load_routers():
+        app.include_router(router, prefix="/api/v1")
 
     # 事件消费者：Outbox → 中继 → 审计表
     register_consumer(app.state.bus, app.state.database.session_factory)
