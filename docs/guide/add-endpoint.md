@@ -48,6 +48,32 @@ curl -X POST localhost:8000/tickets/xxx/assign -H "Authorization: Bearer $TOKEN"
 # -> 501 NOT_IMPLEMENTED（不是假装 200）
 ```
 
+## 方式一之外：直接要一套 CRUD
+
+```bash
+swiftapi new resource order --project demo
+```
+
+生成 `demo/resources/order/` 六个文件：`model / schemas / service / router / test_api / __init__`，
+**自带 2 个能跑通的测试**（CRUD 往返 + 跨租户 404）：
+
+```bash
+pytest demo/resources/order/test_api.py -q     # 2 passed
+```
+
+生成物是"可用的最小业务"，不是 TODO 骨架：
+
+| 文件 | 内容 |
+|---|---|
+| `model.py` | `TenantScopedModel` + 时间戳/软删/乐观锁 |
+| `schemas.py` | Create / Update / Out（`OutModel`） |
+| `service.py` | 5 个用例，UoW 事务 + `emit()` 事件 |
+| `router.py` | POST/GET/GET one/PATCH/DELETE，`Page[T]` 分页 |
+| `test_api.py` | 起临时库 + 签 JWT + 打接口，断言 201/200/204/404 |
+
+需要加字段：改 `model.py` 和 `schemas.py`，再 `swiftapi db revision`。
+需要换实体名/前缀：`--prefix shipments`。
+
 ## 方式二：手工加文件（同样的约定）
 
 在 `demo/endpoints/` 下新建 `.py`，定义模块级 `router = Router(...)` 即可。

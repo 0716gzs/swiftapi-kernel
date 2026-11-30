@@ -11,9 +11,11 @@ import typer
 from rich.console import Console
 
 from swiftapi.cli.endpoint import create_endpoint
+from swiftapi.cli.resource import create_resource
 
 new_app = typer.Typer(help="脚手架：生成项目骨架", no_args_is_help=True)
 new_app.command("endpoint")(create_endpoint)
+new_app.command("resource")(create_resource)
 console = Console()
 
 

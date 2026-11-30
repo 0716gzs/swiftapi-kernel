@@ -71,3 +71,9 @@ class TicketAudit(BaseModel, TimestampMixin):
     ticket_id: Mapped[str] = mapped_column(ShortText(64), index=True)
     tenant_id: Mapped[UUID | None] = mapped_column(UUIDType, nullable=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONType)
+
+
+# 加载 resources/*/model.py 里注册的模型（迁移能扫到它们）
+from __PROJECT__.resources import load_models as _load_resource_models  # noqa: E402
+
+_load_resource_models()

@@ -354,6 +354,15 @@ uvicorn --factory demo.app:create_app --port 8000
 
 生成的模板来自 `examples/helpdesk`（工单系统）：租户表 + 平台表、五层结构、Outbox 事件、管理后台、文档页、迁移。
 
+## 在项目里加一套 CRUD
+
+```bash
+swiftapi new resource order --project demo     # model/schema/service/router/test 六件套
+pytest demo/resources/order/test_api.py -q     # 2 passed（CRUD 往返 + 跨租户 404）
+```
+
+生成的不是 TODO 骨架：事务、租户隔离、分页、事件、测试都已就位，改字段即可用。
+
 ## 在项目里加一个接口
 
 ```bash

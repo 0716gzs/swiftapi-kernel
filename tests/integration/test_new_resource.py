@@ -1,0 +1,45 @@
+"""`swiftapi new resource`：生成的 CRUD 竖切必须自带**能跑通的测试**。"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+
+def _run(args: list[str], cwd=None, env=None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", *args],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=env,
+        check=False,
+    )
+
+
+def test_generated_resource_has_passing_tests(tmp_path) -> None:
+    assert _run(["swiftapi.cli.main", "new", "project", "shop", "--path", str(tmp_path)]).returncode == 0
+
+    created = _run(
+        ["swiftapi.cli.main", "new", "resource", "order", "--project", "shop", "--path", str(tmp_path)]
+    )
+    assert created.returncode == 0, created.stderr
+
+    package = tmp_path / "shop" / "resources" / "order"
+    assert {path.name for path in package.iterdir()} >= {
+        "model.py",
+        "schemas.py",
+        "service.py",
+        "router.py",
+        "test_api.py",
+    }
+
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    result = _run(
+        ["pytest", "shop/resources/order/test_api.py", "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "2 passed" in result.stdout
