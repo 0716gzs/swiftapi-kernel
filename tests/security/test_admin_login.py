@@ -154,7 +154,8 @@ async def test_login_lockout(client) -> None:
         data={"username": "root", "password": "rootpass123", "csrf": _csrf(page.text)},
     )
     assert response.status_code == 401
-    assert "临时锁定" in response.text
+    # 文案统一：不区分"不存在/停用/锁定"，避免账号枚举
+    assert "用户名或口令不正确" in response.text
 
 
 async def test_login_requires_csrf_cookie(client) -> None:

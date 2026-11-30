@@ -482,6 +482,11 @@ swiftapi admin list-users -s myproject.settings
 > 后台 Cookie 为 HttpOnly + SameSite=Lax + HMAC 签名，生产自动加 Secure；
 > 禁用账号/改密会 +1 `session_epoch`，已签发会话立即失效。
 
+登录防护分两层：**按账号**失败锁定（`login_max_attempts` / `lockout_s`）+ **按来源 IP** 节流
+（`login_ip_max_attempts` / `login_ip_window_s` / `login_ip_block_s`，IP 只存哈希）。
+失败文案统一为"用户名或口令不正确"，不区分不存在/停用/锁定，避免账号枚举。
+审计表 `seq` 有唯一索引，并发写入撞号会 savepoint 重试。
+
 ### 12. 迁移引擎（`swiftapi db`）
 
 模型是唯一真相，迁移文件只存**目标结构快照**，执行时按当前库 diff 生成 DDL——同一份迁移可在三种方言上跑。

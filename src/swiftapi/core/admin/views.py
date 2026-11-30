@@ -34,7 +34,11 @@ from swiftapi.core.admin.accounts import (
     AdminStatus,
     AdminUser,
     authenticate,
+    check_ip_throttle,
     create_user,
+    hash_ip,
+    note_login_failure,
+    reset_login_throttle,
     set_password,
     verify_password,
 )
@@ -66,84 +70,284 @@ _LOG_FILES = ("app.log", "access.log", "error.log", "crud.log", "sql.log")
 # ======================================================================
 
 _CSS = """
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+  --ink:#0a1222;--ink-2:#2b3548;--muted:#667085;--faint:#8a94a6;
+  --line:rgba(15,23,42,.085);
+  --glass:linear-gradient(148deg,rgba(255,255,255,.82) 0%,rgba(255,255,255,.55) 46%,rgba(255,255,255,.42) 100%);
+  --glass-soft:linear-gradient(150deg,rgba(255,255,255,.62),rgba(255,255,255,.34));
+  --glass-edge:rgba(255,255,255,.85);
+  --glass-inner:rgba(255,255,255,.72);
+  --input-bg:rgba(255,255,255,.62);
+  --accent:#0a7cff;--accent-2:#7b5cff;--ok:#0f8a5f;--bad:#d92d20;--warn:#b54708;
+  --shadow:0 30px 70px -34px rgba(21,33,74,.5),0 10px 26px -18px rgba(21,33,74,.32);
+  --shadow-lift:0 40px 90px -36px rgba(21,33,74,.55),0 18px 40px -22px rgba(21,33,74,.4);
+  --radius:26px;--radius-sm:18px;
+  --blur:saturate(185%) blur(26px);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --ink:#eef2f9;--ink-2:#c6cee0;--muted:#99a4ba;--faint:#7d889e;
+    --line:rgba(255,255,255,.1);
+    --glass:linear-gradient(148deg,rgba(38,48,68,.78) 0%,rgba(24,31,46,.6) 55%,rgba(17,22,34,.52) 100%);
+    --glass-soft:linear-gradient(150deg,rgba(40,50,70,.6),rgba(20,26,40,.42));
+    --glass-edge:rgba(255,255,255,.18);
+    --glass-inner:rgba(255,255,255,.14);
+    --input-bg:rgba(255,255,255,.07);
+    --accent:#3d9bff;--accent-2:#9b7bff;--ok:#36c98a;--bad:#ff6b6b;--warn:#ffb454;
+    --shadow:0 34px 80px -34px rgba(0,0,0,.75),0 12px 30px -18px rgba(0,0,0,.6);
+    --shadow-lift:0 46px 100px -36px rgba(0,0,0,.85),0 20px 46px -22px rgba(0,0,0,.65);
+  }
+}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2328;background:#f6f8fa}
-a{color:#0969da;text-decoration:none} a:hover{text-decoration:underline}
-.shell{display:flex;min-height:100vh}
-.side{width:248px;flex:none;background:#101828;color:#c7d0dd;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
-.brand{padding:20px 18px 14px;color:#fff;font-weight:600;font-size:16px;letter-spacing:.2px}
-.brand span{display:block;font-weight:400;font-size:12px;color:#8f9bb3;margin-top:2px}
-.side nav{padding:6px 10px;overflow:auto;flex:1}
-.nav-group{padding:16px 8px 6px;font-size:11px;letter-spacing:.08em;color:#667085;text-transform:uppercase}
-.nav-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;color:#c7d0dd;font-size:13px;margin:1px 0}
-.nav-item:hover{background:#1b2537;text-decoration:none;color:#fff}
-.nav-item.active{background:#1d4ed8;color:#fff}
-.nav-item .pill{font-size:11px;color:#8f9bb3;background:#1b2537;border-radius:999px;padding:1px 7px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nav-item.active .pill{background:rgba(255,255,255,.16);color:#e6edf7}
-.side-foot{border-top:1px solid #1f2a3d;padding:14px 16px;font-size:12px;color:#8f9bb3}
-.side-foot .who{color:#e6edf7;font-size:13px;margin-bottom:2px}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;min-height:100dvh;font:14px/1.55 var(--font);color:var(--ink);
+  background:
+    radial-gradient(1200px 820px at 6% -12%,#cfe4ff 0%,rgba(207,228,255,0) 62%),
+    radial-gradient(980px 760px at 96% -6%,#ffe0f0 0%,rgba(255,224,240,0) 58%),
+    radial-gradient(1100px 900px at 74% 112%,#d6fff0 0%,rgba(214,255,240,0) 60%),
+    linear-gradient(158deg,#f6f8ff 0%,#eef2fb 46%,#f8f4ff 100%);
+  background-attachment:fixed;overflow-x:hidden;
+}
+@media (prefers-color-scheme:dark){
+  body{background:
+    radial-gradient(1200px 820px at 4% -14%,#12294d 0%,rgba(18,41,77,0) 64%),
+    radial-gradient(1000px 760px at 98% -4%,#3a1b46 0%,rgba(58,27,70,0) 60%),
+    radial-gradient(1100px 900px at 70% 114%,#0f3a34 0%,rgba(15,58,52,0) 62%),
+    linear-gradient(160deg,#0b0f18 0%,#0a0d15 55%,#0d0b14 100%);}
+}
+::selection{background:rgba(10,124,255,.22)}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:none}
+:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 70%,white);outline-offset:2px}
+.ambient{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.blob{position:absolute;width:46vmax;height:46vmax;border-radius:50%;filter:blur(72px);opacity:.55;will-change:transform;animation:drift 26s ease-in-out infinite alternate}
+.blob.b1{left:-12vmax;top:-14vmax;background:radial-gradient(circle at 38% 38%,#8ec5ff,rgba(142,197,255,0) 66%)}
+.blob.b2{right:-14vmax;top:-10vmax;background:radial-gradient(circle at 55% 40%,#ffc2e2,rgba(255,194,226,0) 66%);animation-delay:-9s}
+.blob.b3{right:6vmax;bottom:-20vmax;background:radial-gradient(circle at 50% 50%,#b8ffe4,rgba(184,255,228,0) 66%);animation-delay:-17s}
+.blob.b4{left:18vmax;bottom:-24vmax;background:radial-gradient(circle at 50% 50%,#cfc4ff,rgba(207,196,255,0) 66%);animation-delay:-4s}
+@media (prefers-color-scheme:dark){.blob{opacity:.4;mix-blend-mode:screen}}
+@keyframes drift{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(4vmax,3vmax,0) scale(1.08)}100%{transform:translate3d(-3vmax,5vmax,0) scale(.96)}}
+
+/* ---------- Liquid glass surface ---------- */
+.side,.card,.panel,.top,.login-card{
+  position:relative;background:var(--glass);
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+  border:1px solid var(--glass-edge);
+  box-shadow:var(--shadow),inset 0 1px 0 var(--glass-inner),inset 0 -1px 0 rgba(255,255,255,.18);
+  border-radius:var(--radius);
+}
+.side::before,.card::before,.panel::before,.top::before,.login-card::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(260px circle at var(--mx,24%) var(--my,0%),rgba(255,255,255,.65),rgba(255,255,255,0) 62%),
+    linear-gradient(118deg,rgba(255,255,255,.48) 0%,rgba(255,255,255,0) 32%,rgba(255,255,255,0) 68%,rgba(255,255,255,.26) 100%);
+  opacity:.7;transition:opacity .4s ease;
+}
+@media (prefers-color-scheme:dark){
+  .side::before,.card::before,.panel::before,.top::before,.login-card::before{
+    background:
+      radial-gradient(260px circle at var(--mx,24%) var(--my,0%),rgba(255,255,255,.2),rgba(255,255,255,0) 64%),
+      linear-gradient(118deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,0) 34%,rgba(255,255,255,0) 70%,rgba(255,255,255,.1) 100%);
+  }
+}
+.side>*,.card>*,.panel>*,.top>*,.login-card>*{position:relative;z-index:1}
+@supports not (backdrop-filter:blur(2px)){
+  .side,.card,.panel,.top,.login-card{background:rgba(255,255,255,.94)}
+  @media (prefers-color-scheme:dark){.side,.card,.panel,.top,.login-card{background:rgba(24,30,44,.96)}}
+}
+
+/* ---------- Shell ---------- */
+.shell{position:relative;z-index:1;display:flex;gap:20px;min-height:100dvh;padding:18px;align-items:flex-start}
+.side{width:262px;flex:none;position:sticky;top:18px;height:calc(100dvh - 36px);display:flex;flex-direction:column;padding:16px 14px 14px;border-radius:30px;overflow:hidden;view-transition-name:sidebar}
+.brand{padding:8px 10px 16px;font-weight:650;font-size:16px;letter-spacing:-.015em;color:var(--ink)}
+.brand span{display:block;font-weight:450;font-size:11.5px;color:var(--muted);margin-top:3px;letter-spacing:.02em}
+.side nav{padding:2px 4px;overflow:auto;flex:1;scrollbar-width:thin}
+.nav-group{padding:16px 10px 7px;font-size:10.5px;letter-spacing:.1em;color:var(--faint);text-transform:uppercase;font-weight:600}
+.nav-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:13px;color:var(--ink-2);font-size:13px;margin:2px 0;border:1px solid transparent;transition:background .2s ease,color .2s ease,transform .2s cubic-bezier(.22,1,.36,1),box-shadow .25s ease;position:relative}
+.nav-item:hover{background:rgba(255,255,255,.5);color:var(--ink);transform:translateX(2px)}
+@media (prefers-color-scheme:dark){.nav-item:hover{background:rgba(255,255,255,.08)}}
+.nav-item.active{
+  color:#fff;background:linear-gradient(135deg,#2b8dff 0%,#5b7bff 52%,#8b5cff 100%);
+  box-shadow:0 14px 28px -14px rgba(43,141,255,.85),inset 0 1px 0 rgba(255,255,255,.55);
+  border-color:rgba(255,255,255,.4);
+}
+.nav-item.active:hover{transform:none}
+.nav-item .pill{font-size:10.5px;color:var(--muted);background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:1px 8px;max-width:98px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
+@media (prefers-color-scheme:dark){.nav-item .pill{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.12)}}
+.nav-item.active .pill{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.3);color:#fff}
+.side-foot{border-top:1px solid var(--line);padding:14px 8px 2px;font-size:12px;color:var(--muted);margin-top:8px}
+.side-foot .who{color:var(--ink);font-size:13px;font-weight:600;margin-bottom:1px}
+.side-foot p a{color:var(--accent);font-size:12px}
 .side-foot form{margin:10px 0 0}
-.side-foot button{width:100%;background:#1b2537;color:#c7d0dd;border:0;border-radius:6px;padding:7px;font:inherit;cursor:pointer}
-.side-foot button:hover{background:#243146;color:#fff}
-.main{flex:1;min-width:0;padding:26px 32px 60px}
-.top{display:flex;align-items:baseline;gap:12px;margin-bottom:20px}
-.top h1{font-size:20px;margin:0;font-weight:600}
-.crumb{color:#667085;font-size:12px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-bottom:22px}
-.card{background:#fff;border:1px solid #e4e8ee;border-radius:10px;padding:16px 18px}
-.card .k{color:#667085;font-size:12px}
-.card .v{font-size:24px;font-weight:600;margin-top:4px}
-.card .s{color:#8a94a6;font-size:12px;margin-top:2px}
-.panel{background:#fff;border:1px solid #e4e8ee;border-radius:10px;padding:18px 20px;margin-bottom:18px}
-.panel h2{font-size:15px;margin:0 0 12px;font-weight:600}
-.panel h3{font-size:13px;margin:18px 0 8px;color:#475467}
-table{border-collapse:collapse;width:100%}
-th,td{border-bottom:1px solid #edf0f4;padding:8px 10px;text-align:left;vertical-align:top}
-th{color:#667085;font-weight:600;font-size:12px;white-space:nowrap}
-tbody tr:hover{background:#fafbfc}
-td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
-.muted{color:#8a94a6}
-.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#eef2f7;color:#475467}
-.badge.ok{background:#e7f6ec;color:#1a7f37}
-.badge.bad{background:#fdecec;color:#cf222e}
-.badge.warn{background:#fff4e5;color:#9a6700}
+.side-foot button{width:100%;background:rgba(255,255,255,.45);color:var(--ink-2);border:1px solid var(--glass-edge);border-radius:12px;padding:8px;font:inherit;font-weight:500;box-shadow:inset 0 1px 0 rgba(255,255,255,.6);backdrop-filter:blur(10px)}
+.side-foot button:hover{background:rgba(255,255,255,.7);color:var(--ink);transform:none;filter:none}
+@media (prefers-color-scheme:dark){.side-foot button{background:rgba(255,255,255,.08)}.side-foot button:hover{background:rgba(255,255,255,.14)}}
+
+/* ---------- Main ---------- */
+.main{flex:1;min-width:0;padding:2px 10px 64px;view-transition-name:content}
+.top{display:flex;align-items:baseline;gap:14px;padding:18px 24px;margin-bottom:18px;border-radius:24px}
+.top h1{font-size:21px;margin:0;font-weight:650;letter-spacing:-.02em}
+.crumb{color:var(--muted);font-size:12px;letter-spacing:.01em}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(214px,1fr));gap:16px;margin-bottom:20px}
+.card{padding:18px 20px;border-radius:24px;transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s ease}
+.card:hover{transform:translateY(-4px);box-shadow:var(--shadow-lift),inset 0 1px 0 var(--glass-inner)}
+.card .k{color:var(--muted);font-size:11.5px;font-weight:500;letter-spacing:.02em}
+.card .v{font-size:30px;font-weight:650;margin-top:6px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.card .s{color:var(--faint);font-size:11.5px;margin-top:3px}
+.panel{padding:20px 22px;margin-bottom:18px;border-radius:26px}
+.panel h2{font-size:15px;margin:0 0 14px;font-weight:600;letter-spacing:-.01em}
+.panel h3{font-size:12.5px;margin:18px 0 8px;color:var(--ink-2);font-weight:600}
+
+/* ---------- Tables ---------- */
+table{border-collapse:separate;border-spacing:0;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11.5px;white-space:nowrap;letter-spacing:.02em}
+tbody tr{transition:background .18s ease}
+tbody tr:hover{background:linear-gradient(90deg,rgba(10,124,255,.07),rgba(139,92,255,.05),rgba(255,255,255,0))}
+tbody tr:last-child td{border-bottom:0}
+td.mono,th.mono{font-family:var(--mono);font-size:11.5px}
+.table-wrap{overflow-x:auto;border-radius:var(--radius-sm);margin:0 -4px;padding:0 4px}
+.muted{color:var(--muted)}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:500;background:rgba(255,255,255,.5);color:var(--ink-2);border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
+.badge.ok{background:rgba(15,138,95,.12);color:var(--ok);border-color:rgba(15,138,95,.2)}
+.badge.bad{background:rgba(217,45,32,.12);color:var(--bad);border-color:rgba(217,45,32,.2)}
+.badge.warn{background:rgba(181,71,8,.12);color:var(--warn);border-color:rgba(181,71,8,.2)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.chip{font-size:12px;color:#475467;background:#eef2f7;border-radius:999px;padding:2px 10px}
-.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.toolbar form{display:flex;gap:8px;align-items:center}
-input,select,textarea{padding:7px 9px;border:1px solid #d5dbe3;border-radius:7px;font:inherit;background:#fff;color:inherit}
-input:focus,select:focus,textarea:focus{outline:2px solid #bfd3ff;border-color:#7aa2f7}
-button{padding:7px 13px;border:1px solid transparent;border-radius:7px;background:#0969da;color:#fff;font:inherit;cursor:pointer}
-button:hover{background:#0757b8}
-button.ghost{background:#fff;color:#344054;border-color:#d5dbe3}
-button.ghost:hover{background:#f6f8fa}
-button.danger{background:#cf222e} button.danger:hover{background:#a40e26}
-button.link{background:none;color:#0969da;padding:0;border:0}
+.chip{font-size:11.5px;color:var(--ink-2);background:rgba(255,255,255,.45);border:1px solid var(--glass-edge);border-radius:999px;padding:3px 11px;box-shadow:inset 0 1px 0 rgba(255,255,255,.5);transition:background .2s ease,transform .2s ease}
+a.chip:hover{background:rgba(255,255,255,.75);transform:translateY(-1px)}
+@media (prefers-color-scheme:dark){.chip{background:rgba(255,255,255,.07)}a.chip:hover{background:rgba(255,255,255,.14)}}
+.chip.muted{color:var(--muted)}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.toolbar form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* ---------- Forms ---------- */
+input,select,textarea{
+  padding:9px 12px;border:1px solid var(--glass-edge);border-radius:14px;font:inherit;color:var(--ink);
+  background:var(--input-bg);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.45);
+  transition:border-color .2s ease,box-shadow .2s ease,background .2s ease;backdrop-filter:blur(8px)
+}
+input::placeholder,textarea::placeholder{color:var(--faint)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(10,124,255,.55);background:rgba(255,255,255,.85);box-shadow:0 0 0 4px rgba(10,124,255,.14),inset 0 1px 2px rgba(15,23,42,.04)}
+@media (prefers-color-scheme:dark){input:focus,select:focus,textarea:focus{background:rgba(255,255,255,.12)}}
+button{
+  padding:9px 16px;border:1px solid rgba(255,255,255,.35);border-radius:14px;color:#fff;font:inherit;font-weight:600;
+  background:linear-gradient(180deg,#3d9bff,#0a7cff);cursor:pointer;letter-spacing:.01em;
+  box-shadow:0 12px 24px -12px rgba(10,124,255,.85),inset 0 1px 0 rgba(255,255,255,.55);
+  transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,filter .2s ease;
+}
+button:hover{filter:brightness(1.05);box-shadow:0 16px 30px -14px rgba(10,124,255,.9),inset 0 1px 0 rgba(255,255,255,.6)}
+button:active{transform:scale(.975)}
+button.ghost{background:rgba(255,255,255,.5);color:var(--ink-2);border-color:var(--glass-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.6)}
+button.ghost:hover{background:rgba(255,255,255,.78);color:var(--ink);filter:none}
+@media (prefers-color-scheme:dark){button.ghost{background:rgba(255,255,255,.08)}button.ghost:hover{background:rgba(255,255,255,.15)}}
+button.danger{background:linear-gradient(180deg,#ff6b6b,#d92d20);box-shadow:0 12px 24px -12px rgba(217,45,32,.8),inset 0 1px 0 rgba(255,255,255,.45)}
+button.link{background:none;color:var(--accent);padding:0;border:0;box-shadow:none;font-weight:500}
 form.inline{display:inline-flex;gap:6px;align-items:center;margin:0}
-.form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
-.field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
-.field label{font-size:12px;color:#667085}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field label{font-size:11.5px;color:var(--muted);font-weight:500;letter-spacing:.02em}
 .field input,.field textarea,.field select{width:100%}
-.field textarea{min-height:96px;resize:vertical}
-.actions{display:flex;gap:10px;align-items:center;margin-top:16px}
-.notice{padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:13px}
-.notice.ok{background:#e7f6ec;color:#1a7f37}
-.notice.err{background:#fdecec;color:#cf222e}
-.notice.info{background:#eef4ff;color:#1d4ed8}
-.empty{padding:28px;text-align:center;color:#8a94a6}
-pre.log{background:#0d1117;color:#c9d1d9;padding:14px;border-radius:8px;overflow:auto;font-size:12px;line-height:1.6;max-height:520px}
-.table-wrap{overflow-x:auto}
-.pager{display:flex;gap:8px;align-items:center;margin-top:14px;color:#667085;font-size:12px}
-.pager a{padding:4px 10px;border:1px solid #d5dbe3;border-radius:6px;color:#344054;background:#fff}
-.pager a.disabled{pointer-events:none;opacity:.45}
-.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#0f172a,#1e293b)}
-.login-card{width:380px;background:#fff;border-radius:14px;padding:30px 30px 24px;box-shadow:0 20px 60px rgba(0,0,0,.28)}
-.login-card h1{font-size:19px;margin:0 0 4px}
-.login-card p.sub{color:#667085;font-size:12px;margin:0 0 20px}
+.field textarea{min-height:104px;resize:vertical}
+.actions{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+.notice{padding:11px 15px;border-radius:16px;margin-bottom:14px;font-size:13px;border:1px solid transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.notice.ok{background:rgba(15,138,95,.12);color:var(--ok);border-color:rgba(15,138,95,.18)}
+.notice.err{background:rgba(217,45,32,.1);color:var(--bad);border-color:rgba(217,45,32,.18)}
+.notice.info{background:rgba(10,124,255,.1);color:var(--accent);border-color:rgba(10,124,255,.18)}
+.empty{padding:34px;text-align:center;color:var(--faint);font-size:13px}
+pre.log{background:linear-gradient(160deg,rgba(10,14,22,.94),rgba(16,22,34,.9));color:#d7e2f4;padding:16px;border-radius:18px;overflow:auto;font:11.5px/1.65 var(--mono);max-height:520px;border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.pager{display:flex;gap:8px;align-items:center;margin-top:16px;color:var(--muted);font-size:11.5px}
+.pager a{padding:6px 12px;border:1px solid var(--glass-edge);border-radius:12px;color:var(--ink-2);background:rgba(255,255,255,.4);transition:background .2s ease,transform .2s ease}
+.pager a:hover{background:rgba(255,255,255,.72);transform:translateY(-1px)}
+.pager a.disabled{pointer-events:none;opacity:.4}
+@media (prefers-color-scheme:dark){.pager a{background:rgba(255,255,255,.07)}.pager a:hover{background:rgba(255,255,255,.14)}}
+
+/* ---------- Login ---------- */
+.login-body{display:flex;align-items:center;justify-content:center;padding:24px}
+.login-wrap{position:relative;z-index:1;min-height:calc(100dvh - 48px);display:flex;align-items:center;justify-content:center;width:100%}
+.login-card{width:min(420px,94vw);padding:38px 34px 28px;border-radius:34px;animation:cardIn .7s cubic-bezier(.22,1,.36,1) both}
+.login-card .mark{width:52px;height:52px;border-radius:18px;display:grid;place-items:center;font-weight:700;font-size:22px;color:#fff;background:linear-gradient(135deg,#2b8dff,#7b5cff);box-shadow:0 16px 32px -14px rgba(43,141,255,.9),inset 0 1px 0 rgba(255,255,255,.5);margin-bottom:18px;letter-spacing:-.03em}
+.login-card h1{font-size:26px;margin:0 0 6px;letter-spacing:-.03em;font-weight:650}
+.login-card p.sub{color:var(--muted);font-size:12px;margin:0 0 22px}
 .login-card .field{margin-bottom:14px}
-.login-card button{width:100%;margin-top:6px;padding:9px}
-.foot-note{color:#8a94a6;font-size:11px;margin-top:16px;text-align:center}
-@media (max-width:820px){.shell{display:block}.side{width:auto;height:auto;position:static}.main{padding:18px}}
+.login-card input{padding:11px 14px;border-radius:15px}
+.login-card button{width:100%;margin-top:8px;padding:11px;border-radius:15px}
+.foot-note{color:var(--faint);font-size:10.5px;margin-top:18px;text-align:center;line-height:1.6}
+@keyframes cardIn{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
+
+/* ---------- Motion ---------- */
+.main>.top,.main>.notice,.main>.panel,.main>.cards{animation:rise .55s cubic-bezier(.22,1,.36,1) both}
+.main>.notice{animation-delay:.03s}
+.main>.panel:nth-of-type(2){animation-delay:.06s}
+.main>.panel:nth-of-type(3){animation-delay:.1s}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(120,134,160,.35);border-radius:999px;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+@view-transition{navigation:auto}
+::view-transition-old(root){animation:fadeOut .16s ease both}
+::view-transition-new(root){animation:fadeIn .26s ease both}
+@keyframes fadeOut{to{opacity:.55}}
+@keyframes fadeIn{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+  .main>.top,.main>.notice,.main>.panel,.main>.cards{animation:none}
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width:980px){
+  .shell{display:block;padding:14px}
+  .side{width:auto;height:auto;position:static;margin-bottom:16px;border-radius:26px}
+  .side nav{max-height:none;overflow:visible}
+  .main{padding:0 2px 48px}
+  .top{padding:15px 18px}
+  .cards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+}
+@media (max-width:560px){
+  .cards{grid-template-columns:1fr 1fr}
+  .card .v{font-size:24px}
+  .panel{padding:16px}
+}
+"""
+
+_AMBIENT = (
+    "<div class='ambient' aria-hidden='true'>"
+    "<span class='blob b1'></span><span class='blob b2'></span>"
+    "<span class='blob b3'></span><span class='blob b4'></span></div>"
+)
+
+# 液态玻璃的"光斑跟随"：纯增强，禁用 JS / 减少动态偏好时完全不影响使用
+_JS = """
+<script>
+(() => {
+  const root = document.documentElement;
+  root.classList.add('has-js');
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.side,.card,.panel,.top,.login-card').forEach((surface) => {
+    let frame = 0;
+    let point = null;
+    const paint = () => {
+      frame = 0;
+      if (!point) return;
+      const rect = surface.getBoundingClientRect();
+      surface.style.setProperty('--mx', (((point.clientX - rect.left) / rect.width) * 100).toFixed(2) + '%');
+      surface.style.setProperty('--my', (((point.clientY - rect.top) / rect.height) * 100).toFixed(2) + '%');
+    };
+    surface.addEventListener('pointermove', (event) => {
+      point = event;
+      if (!frame) frame = requestAnimationFrame(paint);
+    }, { passive: true });
+    surface.addEventListener('pointerleave', () => {
+      point = null;
+      surface.style.removeProperty('--mx');
+      surface.style.removeProperty('--my');
+    });
+  });
+})();
+</script>
 """
 
 
@@ -247,7 +451,9 @@ def _layout(
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{_esc(title)} · {_esc(settings.app.name)}</title><style>{_CSS}</style></head>"
-        "<body><div class='shell'>"
+        "<body>"
+        + _AMBIENT
+        + "<div class='shell'>"
         "<aside class='side'>"
         f"<div class='brand'>{_esc(settings.app.name)}<span>{_esc(settings.admin.title)}</span></div>"
         f"<nav>{_nav(settings, registry, active, identity)}</nav>"
@@ -263,7 +469,7 @@ def _layout(
         "<button type='submit'>退出登录</button></form></div></aside>"
         "<main class='main'>"
         f"<div class='top'><h1>{_esc(title)}</h1><span class='crumb'>{_esc(subtitle)}</span></div>"
-        f"{notice_html}{body}</main></div></body></html>"
+        f"{notice_html}{body}</main></div>{_JS}</body></html>"
     )
 
 
@@ -271,7 +477,7 @@ def _plain_page(title: str, body: str) -> str:
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         f"<title>{_esc(title)}</title><style>{_CSS}</style></head>"
-        f"<body><div class='main'><div class='panel'>{body}</div></div></body></html>"
+        f"<body>{_AMBIENT}<div class='main'><div class='panel'>{body}</div></div>{_JS}</body></html>"
     )
 
 
@@ -282,7 +488,8 @@ def _login_page(settings: Settings, csrf: str, next_path: str, error: str = "") 
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>登录 · {_esc(settings.app.name)}</title><style>{_CSS}</style></head>"
-        "<body><div class='login-wrap'><div class='login-card'>"
+        f"<body class='login-body'>{_AMBIENT}<div class='login-wrap'><div class='login-card'>"
+        f"<div class='mark'>{_esc(settings.app.name[:1].upper())}</div>"
         f"<h1>{_esc(settings.admin.title)}</h1>"
         f"<p class='sub'>{_esc(settings.app.name)} · 请使用后台账号登录</p>"
         f"{error_html}"
@@ -294,8 +501,8 @@ def _login_page(settings: Settings, csrf: str, next_path: str, error: str = "") 
         "<div class='field'><label for='password'>口令</label>"
         "<input id='password' name='password' type='password' autocomplete='current-password' required></div>"
         "<button type='submit'>登录</button></form>"
-        "<div class='foot-note'>连续失败会锁定账号；登录行为全部记入审计日志</div>"
-        "</div></div></body></html>"
+        "<div class='foot-note'>连续失败会锁定账号 · 登录行为全部记入审计日志</div>"
+        f"</div></div>{_JS}</body></html>"
     )
 
 
@@ -580,7 +787,36 @@ def build_admin_router(
         username = form.get("username", "")
         password = form.get("password", "")
         trace_id = request.state.get("trace_id")
+        client_ip = request.client[0] if request.client else "unknown"
+        throttle_secret = (
+            settings.security.csrf_secret or settings.security.jwt_private_key
+        )
+        ip_key = hash_ip(
+            client_ip,
+            throttle_secret.get_secret_value() if throttle_secret else settings.app.name,
+        )
         try:
+            async with uow:
+                if not await check_ip_throttle(
+                    uow.session,
+                    ip_hash=ip_key,
+                    max_attempts=settings.admin.login_ip_max_attempts,
+                    window_s=settings.admin.login_ip_window_s,
+                    block_s=settings.admin.login_ip_block_s,
+                ):
+                    return HTMLResponse(
+                        _login_page(
+                            settings,
+                            new_login_csrf(),
+                            next_path,
+                            "尝试次数过多，请稍后再试",
+                        ),
+                        status_code=429,
+                        headers={
+                            "cache-control": "no-store",
+                            "retry-after": str(settings.admin.login_ip_block_s),
+                        },
+                    )
             async with uow:
                 result = await authenticate(
                     uow.session,
@@ -604,6 +840,13 @@ def build_admin_router(
                         trace_id=trace_id,
                     )
                 else:
+                    await note_login_failure(
+                        uow.session,
+                        ip_hash=ip_key,
+                        max_attempts=settings.admin.login_ip_max_attempts,
+                        window_s=settings.admin.login_ip_window_s,
+                        block_s=settings.admin.login_ip_block_s,
+                    )
                     await record(
                         uow.session,
                         actor_id=username[:64] or "anonymous",
@@ -616,7 +859,10 @@ def build_admin_router(
                         },
                         trace_id=trace_id,
                     )
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
+            from swiftapi.core.observability.logging import get_logger
+
+            get_logger("swiftapi.admin").warning("admin.login.db_error", error=repr(exc))
             csrf = new_login_csrf()
             return HTMLResponse(
                 _login_page(
@@ -630,10 +876,8 @@ def build_admin_router(
             )
 
         if not result.ok or result.user is None:
-            message = {
-                "locked": "尝试次数过多，账号已临时锁定，请稍后再试",
-                "disabled": "账号已停用，请联系管理员",
-            }.get(result.error or "invalid", "用户名或口令不正确")
+            # 统一文案：不区分"不存在/停用/锁定"，避免账号枚举
+            message = "用户名或口令不正确"
             csrf = new_login_csrf()
             return HTMLResponse(
                 _login_page(settings, csrf, next_path, message),
@@ -641,6 +885,8 @@ def build_admin_router(
                 headers={"cache-control": "no-store", **login_csrf_cookie(settings, csrf)},
             )
 
+        async with uow:
+            await reset_login_throttle(uow.session, ip_hash=ip_key)
         token = _codec(settings).issue(result.user)
         return _redirect(
             _safe_next(form.get("next"), base),

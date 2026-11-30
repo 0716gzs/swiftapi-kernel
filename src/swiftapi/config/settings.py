@@ -294,6 +294,10 @@ class AdminSettings(ConfigGroup):
     # 登录保护：连续失败 N 次后锁定 M 分钟（按账号计数，落库可跨进程）
     login_max_attempts: int = Field(default=5, ge=1, le=100)
     lockout_s: int = Field(default=900, ge=0, le=86_400)
+    # 按来源 IP 的登录节流：防"每个账号试 4 次"的密码喷洒
+    login_ip_max_attempts: int = Field(default=20, ge=1, le=10_000)
+    login_ip_window_s: int = Field(default=300, ge=1, le=86_400)
+    login_ip_block_s: int = Field(default=900, ge=0, le=86_400)
     require_mfa: bool = False
 
 

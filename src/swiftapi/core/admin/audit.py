@@ -9,7 +9,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Integer, func, select
+from sqlalchemy import Index, Integer, func, select
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +41,9 @@ class AdminAudit(BaseModel):
         TZDateTime, server_default=func.now(), nullable=False
     )
 
+    # 并发写也不能出现重号：唯一索引 + record() 的 savepoint 重试
+    __table_args__ = (Index("uq_admin_audit_seq", "seq", unique=True),)
+
 
 def diff_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     changes: dict[str, Any] = {}
@@ -63,6 +67,11 @@ async def last_hash(session: AsyncSession) -> str:
     return value or GENESIS
 
 
+async def _next_seq(session: AsyncSession) -> int:
+    value = (await session.execute(select(func.max(AdminAudit.seq)))).scalar()
+    return int(value or 0) + 1
+
+
 async def record(
     session: AsyncSession,
     *,
@@ -76,34 +85,51 @@ async def record(
     from uuid import uuid4
 
     entry_id = uuid4()
-    prev = await last_hash(session)
-    next_seq = ((await session.execute(select(func.max(AdminAudit.seq)))).scalar() or 0) + 1
-    payload = {
-        "id": str(entry_id),
-        "actor_id": actor_id,
-        "action": action,
-        "model": model,
-        "object_id": object_id,
-        "changes": changes,
-        "trace_id": trace_id,
-        "seq": next_seq,
-    }
-    digest = _digest(prev, payload)
-    session.add(
-        AdminAudit(
-            id=entry_id,
-            actor_id=actor_id,
-            action=action,
-            model=model,
-            object_id=object_id,
-            changes=changes,
-            trace_id=trace_id,
-            seq=next_seq,
-            prev_hash=prev,
-            hash=digest,
-        )
-    )
-    await session.flush()
+    prev = ""
+    next_seq = 0
+    payload: dict[str, Any] = {}
+    digest = ""
+    for attempt in range(5):
+        try:
+            # savepoint：撞唯一索引时只回滚这一次插入，不污染外层事务
+            async with session.begin_nested():
+                prev = await last_hash(session)
+                next_seq = await _next_seq(session)
+                payload = {
+                    "id": str(entry_id),
+                    "actor_id": actor_id,
+                    "action": action,
+                    "model": model,
+                    "object_id": object_id,
+                    "changes": changes,
+                    "trace_id": trace_id,
+                    "seq": next_seq,
+                }
+                digest = _digest(prev, payload)
+                session.add(
+                    AdminAudit(
+                        id=entry_id,
+                        actor_id=actor_id,
+                        action=action,
+                        model=model,
+                        object_id=object_id,
+                        changes=changes,
+                        trace_id=trace_id,
+                        seq=next_seq,
+                        prev_hash=prev,
+                        hash=digest,
+                    )
+                )
+                await session.flush()
+            break
+        except IntegrityError:
+            if attempt == 4:
+                raise
+            continue
+        except OperationalError:
+            # SQLite 并发写会报 "database is locked"，此时事务状态不可靠：
+            # 直接上抛，由请求级重试处理（生产用 PG，不会走到这里）
+            raise
 
     # 同时写一条结构化日志：外部日志管道是"防 DBA 改库"的唯一边界
     logger.info("audit.write", **payload, prev_hash=prev, hash=digest)
@@ -123,7 +149,10 @@ async def verify_chain(session: AsyncSession) -> ChainVerification:
     rows = list((await session.execute(stmt)).scalars())
 
     prev = GENESIS
+    last_seq = 0
     for index, row in enumerate(rows):
+        if row.seq <= last_seq:
+            return ChainVerification(False, index + 1, str(row.id), "seq 非单调递增（可能重号）")
         payload = {
             "id": str(row.id),
             "actor_id": row.actor_id,
@@ -139,6 +168,7 @@ async def verify_chain(session: AsyncSession) -> ChainVerification:
         if row.hash != _digest(prev, payload):
             return ChainVerification(False, index + 1, str(row.id), "内容与 hash 不匹配")
         prev = row.hash
+        last_seq = row.seq
 
     return ChainVerification(True, len(rows))
 

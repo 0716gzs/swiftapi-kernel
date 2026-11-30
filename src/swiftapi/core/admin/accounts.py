@@ -221,6 +221,78 @@ async def authenticate(
     return AuthResult(user=user)
 
 
+class LoginThrottle(BaseModel):
+    """按来源 IP 的登录节流（IP 只存哈希，不落原文）。"""
+
+    __tablename__ = "admin_login_throttle"
+    __module_schema__ = "platform"
+
+    ip_hash: Mapped[str] = mapped_column(ShortText(64), primary_key=True)
+    window_started: Mapped[datetime] = mapped_column(TZDateTime)
+    attempts: Mapped[int] = mapped_column(default=0)
+    blocked_until: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True, default=None)
+
+
+def hash_ip(ip: str, secret: str) -> str:
+    return hashlib.sha256(f"{secret}:{ip}".encode()).hexdigest()[:32]
+
+
+async def check_ip_throttle(
+    session: AsyncSession,
+    *,
+    ip_hash: str,
+    max_attempts: int,
+    window_s: int,
+    block_s: int,
+    now: datetime | None = None,
+) -> bool:
+    """返回 True 表示放行；False 表示该 IP 已被封禁（不再校验口令）。"""
+    moment = now or datetime.now(UTC)
+    row = await session.get(LoginThrottle, ip_hash)
+    if row is None:
+        return True
+    if row.blocked_until is not None and row.blocked_until > moment:
+        return False
+    if (moment - row.window_started).total_seconds() > window_s:
+        row.window_started = moment
+        row.attempts = 0
+        row.blocked_until = None
+        await session.flush()
+    return row.attempts < max_attempts
+
+
+async def note_login_failure(
+    session: AsyncSession,
+    *,
+    ip_hash: str,
+    max_attempts: int,
+    window_s: int,
+    block_s: int,
+    now: datetime | None = None,
+) -> None:
+    moment = now or datetime.now(UTC)
+    row = await session.get(LoginThrottle, ip_hash)
+    if row is None:
+        row = LoginThrottle(ip_hash=ip_hash, window_started=moment, attempts=0)
+        session.add(row)
+    elif (moment - row.window_started).total_seconds() > window_s:
+        row.window_started = moment
+        row.attempts = 0
+        row.blocked_until = None
+    row.attempts = int(row.attempts or 0) + 1
+    if block_s > 0 and row.attempts >= max_attempts:
+        row.blocked_until = moment + timedelta(seconds=block_s)
+    await session.flush()
+
+
+async def reset_login_throttle(session: AsyncSession, *, ip_hash: str) -> None:
+    row = await session.get(LoginThrottle, ip_hash)
+    if row is not None:
+        row.attempts = 0
+        row.blocked_until = None
+        await session.flush()
+
+
 async def create_user(
     session: AsyncSession,
     *,
