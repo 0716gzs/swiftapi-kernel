@@ -330,6 +330,18 @@ tests/
 
 ---
 
+## 常见问题
+
+**`address already in use`（端口被占用）**
+
+```bash
+lsof -tiTCP:8000 -sTCP:LISTEN | xargs kill   # 看是谁占着
+swiftapi run --port 8001                     # 或直接换端口
+```
+
+> 注意：uvicorn 会先跑 lifespan 再绑端口，所以日志里会先看到 `app.started` 再报 bind 失败——
+> 这不是"启动成功后又崩溃"。`swiftapi run` 已内置端口预检并打印占用者 PID。
+
 ## 从模板生成一个项目
 
 ```bash

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import subprocess
 import sys
 
 import typer
@@ -91,6 +93,46 @@ def check(
     console.print(table)
 
 
+def _port_owner(port: int) -> str:
+    """尽量查出端口占用者（macOS/Linux 的 lsof；查不到就空串）。"""
+    try:
+        output = subprocess.run(
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-F", "pcn"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    pid = command = ""
+    for line in output.splitlines():
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("c"):
+            command = line[1:]
+    if pid and command:
+        return f"PID {pid}（{command}）"
+    return ""
+
+
+def _assert_port_free(host: str, port: int) -> None:
+    """启动前检查端口：uvicorn 的报错发生在 lifespan 之后，容易误读成"启动又崩了"。"""
+    # 用 connect 探测而不是 bind：SO_REUSEADDR 会让 bind 在 macOS 上"假成功"
+    target = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.3)
+        occupied = probe.connect_ex((target, port)) == 0
+    if occupied:
+        owner = _port_owner(port)
+        hint = f"，占用者：{owner}" if owner else ""
+        console.print(
+            f"[red]端口 {port} 已被占用[/red]{hint}\n"
+            f"  → 换端口：swiftapi run --port {port + 1}\n"
+            f"  → 或停止占用进程：lsof -tiTCP:{port} -sTCP:LISTEN | xargs kill"
+        )
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def run(
     host: str = typer.Option("0.0.0.0", help="监听地址"),
@@ -99,6 +141,8 @@ def run(
 ) -> None:
     """本地启动服务（生产请用 uvicorn/gunicorn 直接托管）。"""
     import uvicorn
+
+    _assert_port_free(host, port)
 
     if reload:
         uvicorn.run(

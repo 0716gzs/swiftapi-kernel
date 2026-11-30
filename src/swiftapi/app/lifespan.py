@@ -46,11 +46,11 @@ def build_lifespan(
             env=settings.app.env.value,
             config=settings.redacted_summary(),
         )
-        started = time.monotonic()
         try:
             yield
         finally:
             # 3) 优雅停机：先摘流量 → 等在飞请求 → 释放资源
+            drain_started = time.monotonic()
             app.begin_drain()
             app.state.ready = False
             timeout = settings.server.graceful_shutdown_timeout_s
@@ -68,7 +68,7 @@ def build_lifespan(
             logger.info(
                 "app.stopped",
                 version=__version__,
-                drain_ms=round((time.monotonic() - started) * 1000, 3),
+                drain_ms=round((time.monotonic() - drain_started) * 1000, 3),
             )
 
     return lifespan
