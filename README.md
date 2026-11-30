@@ -61,6 +61,113 @@ make cov      # 覆盖率（当前 87.9%）
 
 ---
 
+## 使用规范
+
+> 这一节是**约定**，不是教程。生成器、CI、代码评审都按这里执行；违反其中任何一条，PR 会被打回。
+
+### 1. 目录与文件归属
+
+```
+<project>/
+├── settings.py            # 唯一配置来源（Django 风格）
+├── models.py              # 领域模型入口（自动加载 resources/*/model.py）
+├── schemas.py             # 跨资源共享的契约
+├── service.py             # 跨资源共享的用例
+├── api.py                 # 模板自带示例域的路由
+├── app.py                 # 装配入口：唯一允许有"接线副作用"的文件
+├── endpoints/             # swiftapi new endpoint 产物（单接口，自包含）
+└── resources/<entity>/    # swiftapi new resource 产物（一条 CRUD 竖切）
+    ├── model.py
+    ├── schemas.py
+    ├── service.py
+    ├── router.py
+    └── test_api.py
+```
+
+| 文件 | 只做这件事 | 禁止 |
+|---|---|---|
+| `model.py` | 表结构、索引、约束 | 业务方法、HTTP 概念、手写 DDL |
+| `schemas.py` | 校验、序列化、OpenAPI | `import model`、查库校验 |
+| `service.py` | 用例编排、事务边界、事件、授权 | `import fastapi`、拼 SQL、`commit()` |
+| `router.py` | HTTP 适配、参数绑定、状态码 | 业务分支、数据库访问 |
+| `test_api.py` | 断言真实行为 | mock 掉被测对象自己 |
+
+**一个资源一个目录**，不是"一个资源散在 6 个技术目录里"——改一个业务只动一个目录。
+
+### 2. 标准开发循环
+
+| # | 做什么 | 命令 | 产出 |
+|---|---|---|---|
+| 1 | 起项目 | `swiftapi new project shop --path ./services` | 可运行骨架（含 settings/app/迁移说明） |
+| 2 | 加一套 CRUD | `swiftapi new resource order --project shop --path ./services` | 6 文件 + 2 个通过的测试 |
+| 3 | 改字段 | 编辑 `resources/order/model.py` + `schemas.py` | 契约与表结构同步 |
+| 4 | 生成迁移 | `swiftapi db revision --models shop.models -m "add order"` | `migrations/<rev>.py`（目标快照） |
+| 5 | 执行迁移 | `swiftapi db upgrade --dir migrations` | 表建好（幂等，第二次 0 条） |
+| 6 | 跑测试 | `pytest shop/resources/order/test_api.py -q` | 2 passed |
+| 7 | 启动验收 | `uvicorn --factory shop.app:create_app --port 8001` | `/docs` 可见新接口 |
+
+**只加一个接口**（不是整套 CRUD）：
+
+```bash
+swiftapi new endpoint assign_ticket --project shop --method POST   --route "/orders/{order_id}/assign" --prefix "/orders"
+```
+
+生成自包含文件，默认返回 **501**（不是假装成功），实现后即生效，不用改 `app.py`。
+
+### 3. 生成器的边界
+
+| 能生成 | 不能生成（必须人写） |
+|---|---|
+| 标准 CRUD：增删改查 + 分页 + 软删 + 乐观锁 | 业务规则：状态机、审批流、计价、配额 |
+| 事件发射（created / updated / deleted） | 跨聚合事务、Saga 补偿 |
+| 测试骨架：CRUD 往返 + 跨租户 404 | 边界用例：并发、超时、幂等重放 |
+| 迁移文件（目标结构快照） | 数据回填、存量数据修复 |
+
+> 一句话：**生成器保证"结构正确"，不保证"业务正确"。** 生成完先跑测试，再改业务。
+
+### 4. 硬性规则
+
+| # | 规则 | 为什么 | 违反后果 |
+|---|---|---|---|
+| 1 | 一个用例一个 `async with uow:`；只有 service 能开事务 | 半个事务是脏数据之母 | 评审打回 |
+| 2 | 租户表的查询必须带 `tenant_id`（或用 `current_tenant_id()`） | 漏一次就是跨租户泄漏 | 运行时抛 `TenantRequired` |
+| 3 | 事件必须用 `emit()` 写在业务事务里 | 双写不一致无法用重试修复 | 事件丢失/幽灵事件 |
+| 4 | 路由不写 SQL、不写业务分支 | 否则事务/授权/审计被绕过 | 评审打回 |
+| 5 | Create / Update / Out 三套模型不可复用 | 复用必然泄漏字段 | 评审打回 |
+| 6 | 每个接口必须声明 `response_model` | 契约即文档，也是白名单 | 评审打回 |
+| 7 | 新表必须走迁移，禁止 `create_all()` | 生产结构不可控 | CI 阻断 |
+| 8 | 新接口至少一个 happy path + 一个权限/租户边界测试 | 隔离问题只在测试里能拦住 | 覆盖率门禁 |
+| 9 | 不引入 Web 框架（fastapi/starlette/flask/django） | 内核自研，错误契约统一 | ruff `banned-api` 阻断 |
+| 10 | 配置只从 `Settings` 读，禁止 `os.getenv` | 配置分散 = 线上不可解释 | 评审打回 |
+
+### 5. 命令速查
+
+| 场景 | 命令 |
+|---|---|
+| 起项目 | `swiftapi new project <name> --path <dir>` |
+| 加 CRUD | `swiftapi new resource <entity> --project <pkg> --path <dir>` |
+| 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix]` |
+| 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
+| 执行迁移 | `swiftapi db upgrade --dir migrations [--dry-run] [--allow-destructive]` |
+| 迁移历史 | `swiftapi db history` |
+| 导出契约 | `swiftapi openapi spec --out openapi.json` |
+| 生成前端类型 | `swiftapi openapi ts --out clients/ts/types.ts` |
+| 配置自检 | `swiftapi config show` / `swiftapi check` |
+| 启动 | `swiftapi run --port 8001`（带端口预检） |
+
+### 6. 提交前检查清单
+
+```bash
+ruff check src tests          # 风格与禁用 API
+mypy                          # 类型（严格）
+pytest                        # 单测 + 集成（生成物也要跑）
+swiftapi db revision --models <pkg>.models -m "check" --dir /tmp/m && echo "模型与迁移一致"
+```
+
+四条都过再提交。CI 上等价于 `make check`。
+
+---
+
 ## 已实现的能力
 
 ### 1. 统一配置（`config/settings.py`）
@@ -316,17 +423,19 @@ tests/
 
 ---
 
-## 约定（会被 CI 强制执行）
+## 工程门禁（规则如何被强制）
 
-| 约定 | 手段 |
+§4 的规则不是口号——下表是"谁在拦你"：
+
+| 规则 | 拦截手段 |
 |---|---|
-| 禁止引入任何 Web 框架（fastapi / starlette / flask / django） | ruff `banned-api` + import-linter |
-| 业务模型只能用 `swiftapi.db.BaseModel` / `TenantScopedModel` | ruff `banned-api` 拦截 `DeclarativeBase` |
-| 校验模型只能用 `StrictModel`（P3 提供） | ruff `banned-api` 拦截 `pydantic.BaseModel` |
-| `core/app/config` 不得依赖业务模块 | import-linter |
-| `config` 不得依赖 `app/core` | import-linter |
+| 禁止引入 Web 框架（fastapi / starlette / flask / django） | ruff `banned-api` + import-linter |
+| 业务模型只能用 `swiftapi.db.BaseModel` / `TenantScopedModel` | ruff `banned-api`（拦 `DeclarativeBase`） |
+| 校验模型只能用 `StrictModel` / `OutModel` | ruff `banned-api`（拦 `pydantic.BaseModel`） |
+| `core` / `config` 不得依赖业务模块 | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 80% | pytest-cov（当前 87.9%） |
+| 覆盖率 ≥ 80% | pytest-cov（当前 ~85%） |
+| 生成物必须能编译/能跑 | `compileall` + 元测试（`test_new_resource.py`） |
 
 ---
 
@@ -342,36 +451,15 @@ swiftapi run --port 8001                     # 或直接换端口
 > 注意：uvicorn 会先跑 lifespan 再绑端口，所以日志里会先看到 `app.started` 再报 bind 失败——
 > 这不是"启动成功后又崩溃"。`swiftapi run` 已内置端口预检并打印占用者 PID。
 
-## 从模板生成一个项目
+## 脚手架
 
-```bash
-swiftapi new project demo --path ./services
-cd services/demo
-swiftapi db revision --models demo.models -m init --dir migrations
-SWIFTAPI__DATABASE__URL=sqlite+aiosqlite:///./demo.db swiftapi db upgrade --dir migrations
-uvicorn --factory demo.app:create_app --port 8000
-```
+| 命令 | 产物 |
+|---|---|
+| `swiftapi new project <name>` | 可运行项目（settings / app / models / 迁移说明） |
+| `swiftapi new resource <entity>` | CRUD 竖切六件套 + 2 个通过的测试 |
+| `swiftapi new endpoint <name>` | 单接口自包含文件（默认 501） |
 
-生成的模板来自 `examples/helpdesk`（工单系统）：租户表 + 平台表、五层结构、Outbox 事件、管理后台、文档页、迁移。
-
-## 在项目里加一套 CRUD
-
-```bash
-swiftapi new resource order --project demo     # model/schema/service/router/test 六件套
-pytest demo/resources/order/test_api.py -q     # 2 passed（CRUD 往返 + 跨租户 404）
-```
-
-生成的不是 TODO 骨架：事务、租户隔离、分页、事件、测试都已就位，改字段即可用。
-
-## 在项目里加一个接口
-
-```bash
-swiftapi new endpoint assign_ticket --project demo --method POST \
-  --route "/tickets/{ticket_id}/assign" --prefix "/tickets"
-```
-
-生成自包含文件（schema + router + handler），**不需要改 app.py**；默认返回 501，实现后即生效。
-详见 [docs/guide/add-endpoint.md](docs/guide/add-endpoint.md)。
+完整流程与硬性规则见上方 [使用规范](#使用规范) 与 [docs/guide/add-endpoint.md](docs/guide/add-endpoint.md)。
 
 ## 用框架写一个真实项目（可行性验证）
 
