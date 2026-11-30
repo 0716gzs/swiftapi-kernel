@@ -17,5 +17,14 @@ settings = {
         "jwt_private_key": "__PROJECT__-dev-secret-please-rotate-32",
         "allow_insecure": True,  # 生产必须 RS256
     },
-    "observability": {"log_level": "INFO", "log_format": "console"},
+    "observability": {
+        "log_level": "INFO",
+        "log_format": "console",      # 控制台人读；落盘始终 JSON
+        "log_to_file": True,          # app/access/crud/error 四路分文件
+        "log_dir": "logs",
+        "log_max_bytes": 10 * 1024 * 1024,
+        "log_backup_count": 5,
+        "log_sql": True,              # 执行过的 SQL 落到 logs/sql.log（不含参数值）
+        "log_sql_max_chars": 2000,
+    },
 }

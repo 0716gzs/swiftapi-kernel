@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +22,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from swiftapi.config.settings import Settings
+from swiftapi.core.observability.logging import SQL_LOGGER, get_logger
 
 
 @dataclass
@@ -78,8 +80,37 @@ def _engine_kwargs(settings: Settings) -> dict[str, Any]:
     }
 
 
+def _install_sql_logging(engine: AsyncEngine, settings: Settings) -> None:
+    """把执行过的 SQL 写到 `logs/sql.log`（由 `observability.log_sql` 控制）。
+
+    只记语句、耗时、行数与参数个数——**不记参数值**，避免密码/手机号进日志。
+    """
+    if not settings.observability.log_sql:
+        return
+    logger = get_logger(SQL_LOGGER)
+    limit = settings.observability.log_sql_max_chars
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _before(conn, cursor, statement, parameters, context, executemany):  # type: ignore[no-untyped-def]
+        conn.info["sql_started"] = time.perf_counter()
+
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def _after(conn, cursor, statement, parameters, context, executemany):  # type: ignore[no-untyped-def]
+        started = conn.info.pop("sql_started", None)
+        duration_ms = round((time.perf_counter() - started) * 1000, 3) if started else None
+        logger.info(
+            "sql.execute",
+            statement=statement[:limit],
+            duration_ms=duration_ms,
+            rowcount=getattr(cursor, "rowcount", None),
+            param_count=len(parameters) if hasattr(parameters, "__len__") else None,
+            dialect=engine.dialect.name,
+        )
+
+
 def _make_engine(url: str, settings: Settings) -> AsyncEngine:
     engine = create_async_engine(url, **_engine_kwargs(settings))
+    _install_sql_logging(engine, settings)
     if settings.database.dialect == "sqlite":
         _sqlite_pragmas(
             engine,

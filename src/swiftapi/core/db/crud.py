@@ -19,8 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from swiftapi.core.db.base_model import BaseModel
 from swiftapi.core.errors.base import NotFound, TenantRequired
+from swiftapi.core.observability.logging import CRUD_LOGGER, get_logger
 
 MAX_LIMIT = 100
+
+logger = get_logger(CRUD_LOGGER)
 
 
 class CRUDBase[ModelT: BaseModel]:
@@ -155,6 +158,13 @@ class CRUDBase[ModelT: BaseModel]:
         instance = self.model(**data)
         session.add(instance)
         await session.flush()
+        logger.info(
+            "crud.create",
+            model=self.model.__name__,
+            id=str(getattr(instance, "id", "")),
+            tenant_id=str(tenant_id) if tenant_id else None,
+            fields=sorted(data),
+        )
         return instance
 
     async def update(
@@ -177,6 +187,12 @@ class CRUDBase[ModelT: BaseModel]:
                 continue
             setattr(instance, key, value)
         await session.flush()
+        logger.info(
+            "crud.update",
+            model=self.model.__name__,
+            id=str(getattr(instance, "id", "")),
+            fields=sorted(data),
+        )
         return instance
 
     async def delete(self, session: AsyncSession, instance: ModelT, *, soft: bool = True) -> None:
@@ -185,9 +201,19 @@ class CRUDBase[ModelT: BaseModel]:
 
             cast(Any, instance).deleted_at = datetime.now(UTC)
             await session.flush()
+            logger.info(
+                "crud.soft_delete",
+                model=self.model.__name__,
+                id=str(getattr(instance, "id", "")),
+            )
             return
         await session.delete(instance)
         await session.flush()
+        logger.info(
+            "crud.delete",
+            model=self.model.__name__,
+            id=str(getattr(instance, "id", "")),
+        )
 
 
 __all__ = ["MAX_LIMIT", "CRUDBase"]

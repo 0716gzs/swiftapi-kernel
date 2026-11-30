@@ -221,6 +221,15 @@ class SecuritySettings(ConfigGroup):
 class ObservabilitySettings(ConfigGroup):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     log_format: LogFormat = LogFormat.JSON
+    # ---- 落盘日志（项目默认开，内核默认关，避免库使用者被动写文件） ----
+    log_to_file: bool = False
+    log_dir: str = "logs"
+    log_console: bool = True
+    log_max_bytes: int = Field(default=10 * 1024 * 1024, ge=0)
+    log_backup_count: int = Field(default=5, ge=0)
+    # SQL 日志（公共能力）：把执行过的 SQL + 耗时写进 logs/sql.log
+    log_sql: bool = False
+    log_sql_max_chars: int = Field(default=2000, ge=100)
     otel_enabled: bool = False
     otlp_endpoint: str | None = None
     trace_sample_ratio: float = Field(default=0.1, ge=0.0, le=1.0)

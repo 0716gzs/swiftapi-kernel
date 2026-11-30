@@ -272,6 +272,34 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 
 ### 4. 可观测性（`core/observability`）
 
+**日志四路分流**（`log_to_file=true` 时写入 `log_dir`，默认 `logs/`）：
+
+| 文件 | 内容 | 谁写入 |
+|---|---|---|
+| `access.log` | 每个请求：method/path/route/status/duration/trace_id | `AccessLogMiddleware` |
+| `crud.log` | 数据写入：create/update/soft_delete/delete + model/id/tenant | `CRUDBase` |
+| `sql.log` | 执行的 SQL：语句/耗时/行数/方言（**不含参数值**） | `log_sql=true` 时由 engine 事件写入 |
+| `error.log` | 仅 ERROR 及以上（含堆栈） | 全局异常处理器 |
+| `app.log` | 其余应用日志（排除上面三类与 uvicorn） | 业务代码 |
+
+```python
+"observability": {
+    "log_to_file": True, "log_dir": "logs",
+    "log_max_bytes": 10 * 1024 * 1024, "log_backup_count": 5,
+    "log_format": "console",   # 控制台人读；落盘始终 JSON
+    "log_sql": True,           # SQL 日志（公共开关，默认关）
+}
+```
+
+```bash
+tail -f logs/error.log                       # 只看错误
+jq 'select(.status>=500)' logs/access.log    # 只看 5xx
+grep '"crud.create"' logs/crud.log | tail    # 追某类写入
+jq 'select(.duration_ms>100)' logs/sql.log   # 慢 SQL（阈值自行调整）
+```
+
+轮转按大小（默认 10MB × 5 份），目录不可写时自动退回控制台、不影响服务启动。
+
 - `request_id` / `trace_id` 贯穿：接受 W3C `traceparent`，无则生成，响应头回写；
 - 结构化 JSON 日志，字段固定（`method/path/route/status/duration_ms/trace_id/request_id`）；
 - Prometheus RED 指标，`route` 标签用**路由模板**（避免用户 ID 打爆基数）；
