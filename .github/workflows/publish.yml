@@ -193,6 +193,8 @@ jobs:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git rev-parse "v$V" >/dev/null 2>&1; then
             echo "tag v$V 已存在，跳过打 tag"
           else
