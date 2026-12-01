@@ -19,6 +19,11 @@ from swiftapi.cli.admin import admin_app
 from swiftapi.cli.appref import discover_app_reference, import_factory
 from swiftapi.cli.audit import audit_app
 from swiftapi.cli.db import db_app
+from swiftapi.cli.entrypoint import (
+    entrypoint_hint,
+    entrypoint_status,
+    warn_if_entrypoint_missing,
+)
 from swiftapi.cli.logs import logs_app
 from swiftapi.cli.new import new_app
 from swiftapi.cli.openapi import openapi_app
@@ -129,12 +134,28 @@ def check(
         table.add_row("项目应用", f"[red]FAIL[/red] {exc}")
         failed = True
 
+    _check_entrypoint(table)
+
     console.print(table)
+    hint = entrypoint_hint()
+    if hint is not None:
+        # 提示里有 `[swiftapi]` 这类方括号文本，关掉 rich 的 markup 解析，原样输出
+        console.print(hint, markup=False)
     import asyncio
 
     asyncio.run(database.aclose())
     if failed:
         raise typer.Exit(code=1)
+
+
+def _check_entrypoint(table: Table) -> None:
+    """命令行入口：脚本没在 PATH 上时只提示，不算自检失败。"""
+    status = entrypoint_status()
+    if status.ok:
+        table.add_row("CLI 入口", f"[green]OK[/green]（{status.on_path}）")
+        return
+    where = "、".join(str(directory) for directory in status.orphans) or "未安装为命令"
+    table.add_row("CLI 入口", f"[yellow]WARN[/yellow] 不在 PATH 上（{where}）")
 
 
 def _check_project_app(settings_obj: object, table: Table) -> None:
@@ -227,6 +248,7 @@ def run(
 
 
 def main() -> None:  # pragma: no cover - 进程入口
+    warn_if_entrypoint_missing()
     try:
         app()
     except SettingsError as exc:

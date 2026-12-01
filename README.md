@@ -10,7 +10,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户、Outbox、管理后台。
 
-> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.2（Beta）**，Python ≥ 3.12。
+> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.3（Beta）**，Python ≥ 3.12。
 
 ---
 
@@ -36,10 +36,29 @@
 
 ## 安装
 
+推荐用 **uv tool**（或 pipx）装 CLI：隔离环境，命令直接落到 `~/.local/bin`，装完就能用。
+
 ```bash
-pip install swiftapi-kernel
-swiftapi version          # → swiftapi 0.1.2
+uv tool install swiftapi-kernel    # 或：pipx install swiftapi-kernel
+swiftapi version                   # → swiftapi 0.1.3
 ```
+
+习惯用 pip 也行 —— 装进已激活的虚拟环境即可：
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install swiftapi-kernel
+```
+
+> **装完却提示 `command not found: swiftapi`？**
+> pip 只会把命令写到"当前环境 / 用户"的 bin 目录（`~/Library/Python/3.12/bin`、`~/.local/bin`、
+> `.venv/bin` …），而该目录不一定在 `PATH` 上。任选其一即可：
+>
+> ```bash
+> python -m swiftapi version                          # 兜底入口：不依赖 PATH
+> export PATH="$(python3 -m site --user-base)/bin:$PATH"   # 把脚本目录加进 PATH（写进 ~/.zshrc 永久生效）
+> uv tool install swiftapi-kernel                     # 或改用隔离安装，命令自动进 ~/.local/bin
+> ```
 
 默认依赖已包含 **SQLite 驱动 + uvicorn + httpx**，装完即可跑通全流程。按需加后端（只改配置，不改代码）：
 
