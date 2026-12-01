@@ -18,6 +18,7 @@ from swiftapi.core.admin.accounts import (
     AdminUser,
     create_user,
     get_user_by_username,
+    prune_login_throttle,
     set_password,
 )
 from swiftapi.core.db.engine import create_database
@@ -82,6 +83,14 @@ async def _run(settings: object, action: str, **kwargs: object) -> None:
                     raise typer.Exit(code=1)
                 await set_password(session, target, str(kwargs["password"]))
                 console.print(f"[green]已重置[/green] {target.username} 的口令")
+            elif action == "prune":
+                removed = await prune_login_throttle(
+                    session,
+                    older_than_s=int(str(kwargs["hours"])) * 3600,
+                    dry_run=bool(kwargs["dry_run"]),
+                )
+                verb = "可清理" if kwargs["dry_run"] else "已清理"
+                console.print(f"[green]{verb}[/green] {removed} 条过期节流记录")
             elif action == "status":
                 target = await get_user_by_username(session, str(kwargs["username"]))
                 if target is None:
@@ -170,3 +179,20 @@ def enable_user(
 
 
 __all__ = ["admin_app"]
+
+
+@admin_app.command("prune-throttle")
+def prune_throttle(
+    older_than_hours: int = typer.Option(24, "--older-than-hours", help="清理多少小时前的记录"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="只统计，不删除"),
+    settings: str | None = typer.Option(None, "--settings", "-s"),
+) -> None:
+    """清理过期的登录节流记录（建议放 cron，每天一次）。"""
+    asyncio.run(
+        _run(
+            _settings(settings),
+            "prune",
+            hours=older_than_hours,
+            dry_run=dry_run,
+        )
+    )

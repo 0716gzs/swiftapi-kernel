@@ -486,6 +486,17 @@ swiftapi admin list-users -s myproject.settings
 （`login_ip_max_attempts` / `login_ip_window_s` / `login_ip_block_s`，IP 只存哈希）。
 失败文案统一为"用户名或口令不正确"，不区分不存在/停用/锁定，避免账号枚举。
 审计表 `seq` 有唯一索引，并发写入撞号会 savepoint 重试。
+失败页会显示"本网络近期失败 N 次，再失败 M 次将临时受限"（**IP 维度**，不泄露账号是否存在）。
+
+节流表用 CLI 清理（建议 cron 每天一次）：
+
+```bash
+swiftapi admin prune-throttle --older-than-hours 24 --dry-run   # 先看数量
+swiftapi admin prune-throttle --older-than-hours 24 -s app.conf.settings
+
+# crontab
+0 3 * * * cd /srv/app && swiftapi admin prune-throttle -s app.conf.settings >> logs/cron.log 2>&1
+```
 
 ### 12. 迁移引擎（`swiftapi db`）
 

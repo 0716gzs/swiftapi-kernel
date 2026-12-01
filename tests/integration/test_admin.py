@@ -145,11 +145,12 @@ async def test_export_csv(client: httpx.AsyncClient) -> None:
     assert response.headers["content-disposition"].startswith("attachment")
 
 
-async def test_removed_static_route_is_404(client: httpx.AsyncClient) -> None:
-    # 新版后台不再依赖 JS（服务端渲染），静态路由已移除
-    headers = {"authorization": f"Bearer {_token(['admin'], str(uuid.uuid4()))}"}
-    response = await client.get("/admin/static/admin.js", headers=headers)
-    assert response.status_code == 404
+async def test_admin_js_is_served(client: httpx.AsyncClient) -> None:
+    # 交互增强脚本走同源静态路由：默认 CSP 是 script-src 'self'，不能内联
+    response = await client.get("/admin/static/admin.js")
+    assert response.status_code == 200
+    assert "application/javascript" in response.headers["content-type"]
+    assert "pointermove" in response.text
 
 
 async def test_bulk_disable_with_csrf(client: httpx.AsyncClient) -> None:

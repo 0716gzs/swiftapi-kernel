@@ -36,6 +36,7 @@ from swiftapi.core.admin.accounts import (
     authenticate,
     check_ip_throttle,
     create_user,
+    get_ip_attempts,
     hash_ip,
     note_login_failure,
     reset_login_throttle,
@@ -75,11 +76,12 @@ _CSS = """
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
   --ink:#0a1222;--ink-2:#2b3548;--muted:#667085;--faint:#8a94a6;
   --line:rgba(15,23,42,.085);
-  --glass:linear-gradient(148deg,rgba(255,255,255,.82) 0%,rgba(255,255,255,.55) 46%,rgba(255,255,255,.42) 100%);
-  --glass-soft:linear-gradient(150deg,rgba(255,255,255,.62),rgba(255,255,255,.34));
-  --glass-edge:rgba(255,255,255,.85);
-  --glass-inner:rgba(255,255,255,.72);
-  --input-bg:rgba(255,255,255,.62);
+  --glass:linear-gradient(148deg,rgba(255,255,255,.66) 0%,rgba(241,248,255,.4) 46%,rgba(246,240,255,.32) 100%);
+  --glass-soft:linear-gradient(150deg,rgba(255,255,255,.58),rgba(255,255,255,.28));
+  --glass-edge:rgba(255,255,255,.78);
+  --glass-inner:rgba(255,255,255,.8);
+  --input-bg:rgba(255,255,255,.76);
+  --input-border:rgba(15,23,42,.12);
   --accent:#0a7cff;--accent-2:#7b5cff;--ok:#0f8a5f;--bad:#d92d20;--warn:#b54708;
   --shadow:0 30px 70px -34px rgba(21,33,74,.5),0 10px 26px -18px rgba(21,33,74,.32);
   --shadow-lift:0 40px 90px -36px rgba(21,33,74,.55),0 18px 40px -22px rgba(21,33,74,.4);
@@ -90,11 +92,12 @@ _CSS = """
   :root{
     --ink:#eef2f9;--ink-2:#c6cee0;--muted:#99a4ba;--faint:#7d889e;
     --line:rgba(255,255,255,.1);
-    --glass:linear-gradient(148deg,rgba(38,48,68,.78) 0%,rgba(24,31,46,.6) 55%,rgba(17,22,34,.52) 100%);
+    --glass:linear-gradient(148deg,rgba(42,53,75,.72) 0%,rgba(24,31,46,.54) 55%,rgba(15,20,32,.46) 100%);
     --glass-soft:linear-gradient(150deg,rgba(40,50,70,.6),rgba(20,26,40,.42));
-    --glass-edge:rgba(255,255,255,.18);
-    --glass-inner:rgba(255,255,255,.14);
-    --input-bg:rgba(255,255,255,.07);
+    --glass-edge:rgba(255,255,255,.2);
+    --glass-inner:rgba(255,255,255,.16);
+    --input-bg:rgba(255,255,255,.08);
+    --input-border:rgba(255,255,255,.16);
     --accent:#3d9bff;--accent-2:#9b7bff;--ok:#36c98a;--bad:#ff6b6b;--warn:#ffb454;
     --shadow:0 34px 80px -34px rgba(0,0,0,.75),0 12px 30px -18px rgba(0,0,0,.6);
     --shadow-lift:0 46px 100px -36px rgba(0,0,0,.85),0 20px 46px -22px rgba(0,0,0,.65);
@@ -105,10 +108,11 @@ html{-webkit-text-size-adjust:100%}
 body{
   margin:0;min-height:100dvh;font:14px/1.55 var(--font);color:var(--ink);
   background:
-    radial-gradient(1200px 820px at 6% -12%,#cfe4ff 0%,rgba(207,228,255,0) 62%),
-    radial-gradient(980px 760px at 96% -6%,#ffe0f0 0%,rgba(255,224,240,0) 58%),
-    radial-gradient(1100px 900px at 74% 112%,#d6fff0 0%,rgba(214,255,240,0) 60%),
-    linear-gradient(158deg,#f6f8ff 0%,#eef2fb 46%,#f8f4ff 100%);
+    radial-gradient(1300px 900px at 2% -16%,#b7d6ff 0%,rgba(183,214,255,0) 62%),
+    radial-gradient(1050px 820px at 99% -8%,#ffc6e4 0%,rgba(255,198,228,0) 58%),
+    radial-gradient(1200px 950px at 78% 116%,#b6ffe6 0%,rgba(182,255,230,0) 60%),
+    radial-gradient(900px 760px at 16% 112%,#d3c6ff 0%,rgba(211,198,255,0) 62%),
+    linear-gradient(158deg,#eef4ff 0%,#e8eefb 44%,#f4ecff 100%);
   background-attachment:fixed;overflow-x:hidden;
 }
 @media (prefers-color-scheme:dark){
@@ -128,6 +132,8 @@ a:hover{text-decoration:none}
 .blob.b2{right:-14vmax;top:-10vmax;background:radial-gradient(circle at 55% 40%,#ffc2e2,rgba(255,194,226,0) 66%);animation-delay:-9s}
 .blob.b3{right:6vmax;bottom:-20vmax;background:radial-gradient(circle at 50% 50%,#b8ffe4,rgba(184,255,228,0) 66%);animation-delay:-17s}
 .blob.b4{left:18vmax;bottom:-24vmax;background:radial-gradient(circle at 50% 50%,#cfc4ff,rgba(207,196,255,0) 66%);animation-delay:-4s}
+.blob.b5{left:24vmax;top:26vh;width:34vmax;height:34vmax;filter:blur(58px);background:radial-gradient(circle at 50% 50%,#9fd0ff,rgba(159,208,255,0) 64%);animation-delay:-12s}
+.blob.b6{right:22vmax;bottom:18vh;width:32vmax;height:32vmax;filter:blur(60px);background:radial-gradient(circle at 50% 50%,#ffb8dd,rgba(255,184,221,0) 64%);animation-delay:-21s}
 @media (prefers-color-scheme:dark){.blob{opacity:.4;mix-blend-mode:screen}}
 @keyframes drift{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(4vmax,3vmax,0) scale(1.08)}100%{transform:translate3d(-3vmax,5vmax,0) scale(.96)}}
 
@@ -136,7 +142,8 @@ a:hover{text-decoration:none}
   position:relative;background:var(--glass);
   -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
   border:1px solid var(--glass-edge);
-  box-shadow:var(--shadow),inset 0 1px 0 var(--glass-inner),inset 0 -1px 0 rgba(255,255,255,.18);
+  box-shadow:var(--shadow),inset 0 1px 0 var(--glass-inner),inset 0 -1px 0 rgba(255,255,255,.22),
+             0 0 60px -18px rgba(123,92,255,.28);
   border-radius:var(--radius);
 }
 .side::before,.card::before,.panel::before,.top::before,.login-card::before{
@@ -144,7 +151,15 @@ a:hover{text-decoration:none}
   background:
     radial-gradient(260px circle at var(--mx,24%) var(--my,0%),rgba(255,255,255,.65),rgba(255,255,255,0) 62%),
     linear-gradient(118deg,rgba(255,255,255,.48) 0%,rgba(255,255,255,0) 32%,rgba(255,255,255,0) 68%,rgba(255,255,255,.26) 100%);
-  opacity:.7;transition:opacity .4s ease;
+  opacity:.78;transition:opacity .4s ease;
+}
+.side::after,.card::after,.panel::after,.top::after,.login-card::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  opacity:.16;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme:dark){
+  .side::after,.card::after,.panel::after,.top::after,.login-card::after{opacity:.1}
 }
 @media (prefers-color-scheme:dark){
   .side::before,.card::before,.panel::before,.top::before,.login-card::before{
@@ -193,7 +208,7 @@ a:hover{text-decoration:none}
 .crumb{color:var(--muted);font-size:12px;letter-spacing:.01em}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(214px,1fr));gap:16px;margin-bottom:20px}
 .card{padding:18px 20px;border-radius:24px;transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s ease}
-.card:hover{transform:translateY(-4px);box-shadow:var(--shadow-lift),inset 0 1px 0 var(--glass-inner)}
+.card:hover{transform:translateY(-5px) scale(1.004);box-shadow:var(--shadow-lift),inset 0 1px 0 var(--glass-inner),0 0 70px -20px rgba(10,124,255,.35)}
 .card .k{color:var(--muted);font-size:11.5px;font-weight:500;letter-spacing:.02em}
 .card .v{font-size:30px;font-weight:650;margin-top:6px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .card .s{color:var(--faint);font-size:11.5px;margin-top:3px}
@@ -225,12 +240,12 @@ a.chip:hover{background:rgba(255,255,255,.75);transform:translateY(-1px)}
 
 /* ---------- Forms ---------- */
 input,select,textarea{
-  padding:9px 12px;border:1px solid var(--glass-edge);border-radius:14px;font:inherit;color:var(--ink);
-  background:var(--input-bg);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.45);
+  padding:9px 12px;border:1px solid var(--input-border);border-radius:14px;font:inherit;color:var(--ink);
+  background:var(--input-bg);box-shadow:inset 0 1px 2px rgba(15,23,42,.07),inset 0 1px 0 rgba(255,255,255,.6);
   transition:border-color .2s ease,box-shadow .2s ease,background .2s ease;backdrop-filter:blur(8px)
 }
 input::placeholder,textarea::placeholder{color:var(--faint)}
-input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(10,124,255,.55);background:rgba(255,255,255,.85);box-shadow:0 0 0 4px rgba(10,124,255,.14),inset 0 1px 2px rgba(15,23,42,.04)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(10,124,255,.55);background:rgba(255,255,255,.94);box-shadow:0 0 0 4px rgba(10,124,255,.14),inset 0 1px 2px rgba(15,23,42,.04)}
 @media (prefers-color-scheme:dark){input:focus,select:focus,textarea:focus{background:rgba(255,255,255,.12)}}
 button{
   padding:9px 16px;border:1px solid rgba(255,255,255,.35);border-radius:14px;color:#fff;font:inherit;font-weight:600;
@@ -267,7 +282,8 @@ pre.log{background:linear-gradient(160deg,rgba(10,14,22,.94),rgba(16,22,34,.9));
 /* ---------- Login ---------- */
 .login-body{display:flex;align-items:center;justify-content:center;padding:24px}
 .login-wrap{position:relative;z-index:1;min-height:calc(100dvh - 48px);display:flex;align-items:center;justify-content:center;width:100%}
-.login-card{width:min(420px,94vw);padding:38px 34px 28px;border-radius:34px;animation:cardIn .7s cubic-bezier(.22,1,.36,1) both}
+.login-card{width:min(420px,94vw);padding:38px 34px 28px;border-radius:34px;animation:cardIn .7s cubic-bezier(.22,1,.36,1) both;
+  box-shadow:0 40px 90px -30px rgba(24,36,84,.55),0 0 70px -20px rgba(123,92,255,.45),inset 0 1px 0 rgba(255,255,255,.9)}
 .login-card .mark{width:52px;height:52px;border-radius:18px;display:grid;place-items:center;font-weight:700;font-size:22px;color:#fff;background:linear-gradient(135deg,#2b8dff,#7b5cff);box-shadow:0 16px 32px -14px rgba(43,141,255,.9),inset 0 1px 0 rgba(255,255,255,.5);margin-bottom:18px;letter-spacing:-.03em}
 .login-card h1{font-size:26px;margin:0 0 6px;letter-spacing:-.03em;font-weight:650}
 .login-card p.sub{color:var(--muted);font-size:12px;margin:0 0 22px}
@@ -275,14 +291,14 @@ pre.log{background:linear-gradient(160deg,rgba(10,14,22,.94),rgba(16,22,34,.9));
 .login-card input{padding:11px 14px;border-radius:15px}
 .login-card button{width:100%;margin-top:8px;padding:11px;border-radius:15px}
 .foot-note{color:var(--faint);font-size:10.5px;margin-top:18px;text-align:center;line-height:1.6}
-@keyframes cardIn{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes cardIn{from{opacity:.55;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
 
 /* ---------- Motion ---------- */
-.main>.top,.main>.notice,.main>.panel,.main>.cards{animation:rise .55s cubic-bezier(.22,1,.36,1) both}
+.main>.top,.main>.notice,.main>.panel,.main>.cards{animation:rise .42s cubic-bezier(.22,1,.36,1) both}
 .main>.notice{animation-delay:.03s}
 .main>.panel:nth-of-type(2){animation-delay:.06s}
 .main>.panel:nth-of-type(3){animation-delay:.1s}
-@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:.55;transform:translateY(10px)}to{opacity:1;transform:none}}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:rgba(120,134,160,.35);border-radius:999px;border:3px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-track{background:transparent}
@@ -301,7 +317,13 @@ pre.log{background:linear-gradient(160deg,rgba(10,14,22,.94),rgba(16,22,34,.9));
 @media (max-width:980px){
   .shell{display:block;padding:14px}
   .side{width:auto;height:auto;position:static;margin-bottom:16px;border-radius:26px}
-  .side nav{max-height:none;overflow:visible}
+  .side nav{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;max-height:none;overflow:visible}
+  .nav-group{grid-column:1/-1;padding-top:12px}
+  .nav-item{margin:0}
+  .side-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 8px 2px}
+  .side-foot form{margin:0}
+  .side-foot button{width:auto;padding:8px 14px}
+  .side-foot p{margin:0!important}
   .main{padding:0 2px 48px}
   .top{padding:15px 18px}
   .cards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
@@ -316,12 +338,12 @@ pre.log{background:linear-gradient(160deg,rgba(10,14,22,.94),rgba(16,22,34,.9));
 _AMBIENT = (
     "<div class='ambient' aria-hidden='true'>"
     "<span class='blob b1'></span><span class='blob b2'></span>"
-    "<span class='blob b3'></span><span class='blob b4'></span></div>"
+    "<span class='blob b3'></span><span class='blob b4'></span>"
+    "<span class='blob b5'></span><span class='blob b6'></span></div>"
 )
 
 # 液态玻璃的"光斑跟随"：纯增强，禁用 JS / 减少动态偏好时完全不影响使用
-_JS = """
-<script>
+_JS_BODY = """
 (() => {
   const root = document.documentElement;
   root.classList.add('has-js');
@@ -333,8 +355,10 @@ _JS = """
       frame = 0;
       if (!point) return;
       const rect = surface.getBoundingClientRect();
-      surface.style.setProperty('--mx', (((point.clientX - rect.left) / rect.width) * 100).toFixed(2) + '%');
-      surface.style.setProperty('--my', (((point.clientY - rect.top) / rect.height) * 100).toFixed(2) + '%');
+      const x = (((point.clientX - rect.left) / rect.width) * 100).toFixed(2);
+      const y = (((point.clientY - rect.top) / rect.height) * 100).toFixed(2);
+      surface.style.setProperty('--mx', x + '%');
+      surface.style.setProperty('--my', y + '%');
     };
     surface.addEventListener('pointermove', (event) => {
       point = event;
@@ -347,8 +371,12 @@ _JS = """
     });
   });
 })();
-</script>
 """
+
+
+def _script_tag(settings: Settings) -> str:
+    # 外部脚本而不是内联：默认 CSP 是 script-src 'self'，内联会被浏览器拦掉
+    return f"<script src='{settings.admin.path}/static/admin.js' defer></script>"
 
 
 def _esc(value: object) -> str:
@@ -450,10 +478,10 @@ def _layout(
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        f"<title>{_esc(title)} · {_esc(settings.app.name)}</title><style>{_CSS}</style></head>"
-        "<body>"
-        + _AMBIENT
-        + "<div class='shell'>"
+        f"<title>{_esc(title)} · {_esc(settings.app.name)}</title>"
+        f"<link rel='icon' type='image/svg+xml' href='{base}/static/favicon.svg'>"
+        f"<style>{_CSS}</style></head>"
+        "<body>" + _AMBIENT + "<div class='shell'>"
         "<aside class='side'>"
         f"<div class='brand'>{_esc(settings.app.name)}<span>{_esc(settings.admin.title)}</span></div>"
         f"<nav>{_nav(settings, registry, active, identity)}</nav>"
@@ -469,7 +497,7 @@ def _layout(
         "<button type='submit'>退出登录</button></form></div></aside>"
         "<main class='main'>"
         f"<div class='top'><h1>{_esc(title)}</h1><span class='crumb'>{_esc(subtitle)}</span></div>"
-        f"{notice_html}{body}</main></div>{_JS}</body></html>"
+        f"{notice_html}{body}</main></div>{_script_tag(settings)}</body></html>"
     )
 
 
@@ -477,22 +505,28 @@ def _plain_page(title: str, body: str) -> str:
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         f"<title>{_esc(title)}</title><style>{_CSS}</style></head>"
-        f"<body>{_AMBIENT}<div class='main'><div class='panel'>{body}</div></div>{_JS}</body></html>"
+        f"<body>{_AMBIENT}<div class='main'><div class='panel'>{body}</div></div></body></html>"
     )
 
 
-def _login_page(settings: Settings, csrf: str, next_path: str, error: str = "") -> str:
+def _login_page(
+    settings: Settings, csrf: str, next_path: str, error: str = "", hint: str = ""
+) -> str:
     base = settings.admin.path
     error_html = f"<div class='notice err'>{_esc(error)}</div>" if error else ""
+    hint_html = f"<div class='notice warn'>{_esc(hint)}</div>" if hint else ""
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        f"<title>登录 · {_esc(settings.app.name)}</title><style>{_CSS}</style></head>"
+        f"<title>登录 · {_esc(settings.app.name)}</title>"
+        f"<link rel='icon' type='image/svg+xml' href='{base}/static/favicon.svg'>"
+        f"<style>{_CSS}</style></head>"
         f"<body class='login-body'>{_AMBIENT}<div class='login-wrap'><div class='login-card'>"
         f"<div class='mark'>{_esc(settings.app.name[:1].upper())}</div>"
         f"<h1>{_esc(settings.admin.title)}</h1>"
         f"<p class='sub'>{_esc(settings.app.name)} · 请使用后台账号登录</p>"
         f"{error_html}"
+        f"{hint_html}"
         f"<form method='post' action='{base}/login'>"
         f"<input type='hidden' name='csrf' value='{_esc(csrf)}'>"
         f"<input type='hidden' name='next' value='{_esc(next_path)}'>"
@@ -502,7 +536,7 @@ def _login_page(settings: Settings, csrf: str, next_path: str, error: str = "") 
         "<input id='password' name='password' type='password' autocomplete='current-password' required></div>"
         "<button type='submit'>登录</button></form>"
         "<div class='foot-note'>连续失败会锁定账号 · 登录行为全部记入审计日志</div>"
-        f"</div></div>{_JS}</body></html>"
+        f"</div></div>{_script_tag(settings)}</body></html>"
     )
 
 
@@ -751,6 +785,33 @@ def build_admin_router(
             raise PermissionDenied("CSRF 校验失败，请刷新页面重试")
         return form
 
+    @router.get(f"{base}/static/favicon.svg", include_in_schema=False)
+    async def admin_favicon(request: Request) -> Response:
+        initial = _esc(settings.app.name[:1].upper() or "S")
+        body = (
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+            "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>"
+            "<stop stop-color='#2b8dff'/><stop offset='1' stop-color='#8b5cff'/>"
+            "</linearGradient></defs>"
+            "<rect width='64' height='64' rx='16' fill='url(#g)'/>"
+            f"<text x='32' y='43' text-anchor='middle' font-family='-apple-system,system-ui' "
+            f"font-size='30' font-weight='700' fill='white'>{initial}</text></svg>"
+        )
+        return Response(
+            body.encode("utf-8"),
+            media_type="image/svg+xml",
+            headers={"cache-control": "public, max-age=3600"},
+        )
+
+    @router.get(f"{base}/static/admin.js", include_in_schema=False)
+    async def admin_js(request: Request) -> Response:
+        # 静态脚本不参与鉴权：内容公开、无数据；但要能通过 CSP 的 script-src 'self'
+        return Response(
+            _JS_BODY.encode("utf-8"),
+            media_type="application/javascript",
+            headers={"cache-control": "public, max-age=300"},
+        )
+
     # ---------------- 登录 / 登出 ----------------
 
     @router.get(f"{base}/login", include_in_schema=False)
@@ -788,9 +849,7 @@ def build_admin_router(
         password = form.get("password", "")
         trace_id = request.state.get("trace_id")
         client_ip = request.client[0] if request.client else "unknown"
-        throttle_secret = (
-            settings.security.csrf_secret or settings.security.jwt_private_key
-        )
+        throttle_secret = settings.security.csrf_secret or settings.security.jwt_private_key
         ip_key = hash_ip(
             client_ip,
             throttle_secret.get_secret_value() if throttle_secret else settings.app.name,
@@ -878,9 +937,18 @@ def build_admin_router(
         if not result.ok or result.user is None:
             # 统一文案：不区分"不存在/停用/锁定"，避免账号枚举
             message = "用户名或口令不正确"
+            hint = ""
+            try:
+                async with uow:
+                    attempts = await get_ip_attempts(uow.session, ip_hash=ip_key)
+                remaining = max(0, settings.admin.login_ip_max_attempts - attempts)
+                if 0 < remaining <= 5:
+                    hint = f"本网络近期失败 {attempts} 次，再失败 {remaining} 次将临时受限"
+            except Exception:  # 提示失败不影响登录主流程
+                hint = ""
             csrf = new_login_csrf()
             return HTMLResponse(
-                _login_page(settings, csrf, next_path, message),
+                _login_page(settings, csrf, next_path, message, hint),
                 status_code=401,
                 headers={"cache-control": "no-store", **login_csrf_cookie(settings, csrf)},
             )
@@ -953,6 +1021,10 @@ def build_admin_router(
                     )
                 ).scalars()
             )
+            user_names = {
+                str(user.id): user.username
+                for user in (await uow.session.execute(select(AdminUser))).scalars()
+            }
 
         cards = (
             f"<div class='cards'>"
@@ -977,7 +1049,8 @@ def build_admin_router(
         audit_rows = (
             "".join(
                 f"<tr><td class='mono'>{_esc(entry.created_at.strftime('%m-%d %H:%M:%S') if entry.created_at else '')}</td>"
-                f"<td>{_esc(entry.actor_id)}</td><td>{_esc(entry.action)}</td>"
+                f"<td>{_esc(_actor_label(entry.actor_id, user_names))}</td>"
+                f"<td>{_esc(entry.action)}</td>"
                 f"<td>{_esc(entry.model)}</td><td class='mono'>{_esc(_short(entry.object_id, 24))}</td></tr>"
                 for entry in recent
             )

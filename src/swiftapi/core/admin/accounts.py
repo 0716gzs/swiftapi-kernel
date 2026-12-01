@@ -285,6 +285,33 @@ async def note_login_failure(
     await session.flush()
 
 
+async def get_ip_attempts(session: AsyncSession, *, ip_hash: str) -> int:
+    row = await session.get(LoginThrottle, ip_hash)
+    return int(row.attempts) if row is not None else 0
+
+
+async def prune_login_throttle(
+    session: AsyncSession,
+    *,
+    older_than_s: int = 86_400,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> int:
+    """删除长期未活动的节流行（封禁已结束且窗口早于 `older_than_s`）。"""
+    moment = now or datetime.now(UTC)
+    cutoff = moment - timedelta(seconds=older_than_s)
+    rows = list((await session.execute(select(LoginThrottle))).scalars())
+    removed = 0
+    for row in rows:
+        blocked = row.blocked_until is not None and row.blocked_until > moment
+        if not blocked and row.window_started < cutoff:
+            if not dry_run:
+                await session.delete(row)
+            removed += 1
+    await session.flush()
+    return removed
+
+
 async def reset_login_throttle(session: AsyncSession, *, ip_hash: str) -> None:
     row = await session.get(LoginThrottle, ip_hash)
     if row is not None:
