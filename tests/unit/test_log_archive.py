@@ -34,7 +34,7 @@ def _seed(tmp_path: Path, count: int = 2) -> list[Path]:
     return files
 
 
-def test_archive_creates_zip_and_removes_sources(tmp_path: Path) -> None:
+def test_archive_creates_zip_and_truncates_active_logs(tmp_path: Path) -> None:
     files = _seed(tmp_path)
     archiver = LogArchiver(_settings(tmp_path))
     assert archiver.is_due() is True
@@ -47,7 +47,10 @@ def test_archive_creates_zip_and_removes_sources(tmp_path: Path) -> None:
     assert result.path.stem.isdigit() and len(result.path.stem) == 14, "应为 YYYYmmddHHMMSS"
     with zipfile.ZipFile(result.path) as bundle:
         assert set(bundle.namelist()) == {path.name for path in files}
-    assert all(not path.exists() for path in files), "归档后必须删除原文件"
+    # 活动日志原地截断（handler 还持有 inode，删了会导致日志"消失"）
+    assert files[0].exists() and files[0].read_text(encoding="utf-8") == ""
+    # 轮转备份没有 handler 持有，直接删除
+    assert not files[1].exists()
     assert (tmp_path / "logs" / ".last_archive").exists()
 
 

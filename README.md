@@ -4,7 +4,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户。
 
-> 完整设计见 [架构设计文档](docs/后端架构设计/架构设计文档.md)（33 章）。
+> 完整设计见 [架构设计文档](https://github.com/0716gzs/SwiftAPI/blob/main/docs/后端架构设计/架构设计文档.md)（33 章）。
 
 ---
 
@@ -13,18 +13,28 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | **P1 内核骨架** | 统一 Settings（含用户模块）、DI 容器、错误契约、可观测性、中间件、双基类模型、探针、CLI | ✅ 已完成（含架构评审修复） |
-| **P2 数据层** | 引擎/UoW/CRUD ✅；方言适配器 ✅；迁移引擎 ✅；多租户 resolver ⬜ | 🚧 进行中 |
-| **P3 契约层** | StrictModel ✅ / 分页 ✅ / users 五层 ✅ / OpenAPI 定制 ⬜ | 🚧 进行中 |
-| **P4 韧性** | 出站客户端 ✅；缓存 ✅；Outbox+中继+幂等 ✅；JWT ✅；限流 ✅；Redis Streams ✅（真实验证）；RabbitMQ 生产端 ✅ | 🚧 进行中 |
-| **P5 运维面** | 文档页 ✅；管理后台 ✅（列表/编辑/批量/CSV/局部刷新/审计）；TS 类型生成 ✅ | ✅ 主要能力完成 |
+| **P2 数据层** | 引擎/UoW/CRUD；方言适配器；迁移引擎；多租户 resolver（row / schema / database） | ✅ 主要能力完成 |
+| **P3 契约层** | StrictModel / 分页 / users 五层 / OpenAPI 3.1 生成 | ✅ 主要能力完成 |
+| **P4 韧性** | 出站客户端；缓存；Outbox + 中继 + 幂等；JWT；限流；Redis Streams；RabbitMQ 生产端 | ✅ 主要能力完成 |
+| **P5 运维面** | 文档页；管理后台（列表/编辑/批量/CSV/审计）；TS 类型生成 | ✅ 主要能力完成 |
 
-**目前可运行的是内核**：能起服务、能校验配置、能返回标准错误、能出指标和探针、能定义模型。业务模块与数据库连接尚未接入（P2）。
+**能直接跑的不只是内核**：`services/mall` 是一个完整业务服务（商品 + 订单：服务端计价、
+库存防超卖、状态机、HTTP 幂等、Outbox 自动中继、后台、迁移、12 个测试），
+`examples/helpdesk` 是最小五层示例。
 
 ---
 
 ## 快速开始
 
 ```bash
+# 方式 A：从 PyPI 安装（默认依赖已包含 SQLite / uvicorn / httpx）
+pip install swiftapi
+swiftapi version
+swiftapi new project demo --path .
+```
+
+```bash
+# 方式 B：从源码开发
 # 1) 环境：Python 3.12+、uv
 uv venv --python 3.12 .venv
 source .venv/bin/activate          # 之后 swiftapi / uvicorn 才在 PATH 里
@@ -56,12 +66,15 @@ swiftapi run --reload     # 本地启动
 
 ```bash
 python tests/perf/stability.py --requests 2000   # 稳定性探针（并发/泄漏/分位）
-make check         # ruff + mypy --strict + import-linter + pytest
-make cov           # 覆盖率（当前 91.4%，门槛 85%；模板/CLI 不计入）
+make check         # ruff + mypy --strict + import-linter + pytest（含 services/mall）
+make cov           # 覆盖率（当前 87.3%，门槛 85%；模板/CLI 不计入）
+make audit         # bandit（静态）+ pip-audit（已知 CVE）
 make test-services # 真实依赖：PG/MySQL/Redis/RabbitMQ（需本地起服务）
 ```
 
-CI 矩阵：sqlite / postgres / mysql 三轮集成，外加 redis streams 与 rabbitmq 收发/DLX（`.github/workflows/ci.yml`）。
+CI 矩阵：Ubuntu / macOS / Windows × Python 3.12，Python 3.13 兼容性任务，package（wheel/sdist + 干净安装）、
+security（bandit + pip-audit），以及 sqlite / postgres / mysql 三轮集成 + redis streams / rabbitmq（`.github/workflows/ci.yml`）。
+发布流程见 [RELEASING.md](https://github.com/0716gzs/SwiftAPI/blob/main/RELEASING.md)，安全报告见 [SECURITY.md](https://github.com/0716gzs/SwiftAPI/blob/main/SECURITY.md)。
 
 ---
 
@@ -147,6 +160,10 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 | 迁移文件（目标结构快照） | 数据回填、存量数据修复 |
 
 > 一句话：**生成器保证"结构正确"，不保证"业务正确"。** 生成完先跑测试，再改业务。
+>
+> 两种布局都支持：`new resource` 默认生成平铺 `resources/`；
+> Django 风格加 `--app <app>` 会生成到 `apps/<app>/{model,schema,service,api}/` 并自动登记 `models.py`。
+> `new endpoint --app <app>` 用于只加一个接口。
 
 ### 4. 硬性规则
 
@@ -171,13 +188,14 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 | 起项目（Django 风格） | `swift-api startproject <name> --dir <dir>` |
 | 加应用 | `swift-api startapp <app> [--dir packages]` |
 | 起项目（示例模板） | `swiftapi new project <name> --path <dir>` |
-| 加 CRUD | `swiftapi new resource <entity> --project <pkg> --path <dir>` |
+| 加 CRUD | `swiftapi new resource <entity> --project <pkg> --path <dir> [--app <app>]` |
 | 关闭幂等 | `swiftapi new resource <entity> --project <pkg> --no-idempotency` |
-| 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix]` |
+| 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix] [--app <app>]` |
 | 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
 | 执行迁移 | `swiftapi db upgrade --dir migrations   # 在项目根目录可省略 -s（自动发现 conf/settings.py） [--dry-run] [--allow-destructive]` |
+| 初始化租户库/schema | `swiftapi db upgrade --dir migrations --database-url <url>` / `--tenant-schema <schema>` |
 | 迁移历史 | `swiftapi db history` |
-| 导出契约 | `swiftapi openapi spec --out openapi.json` |
+| 导出契约 | `swiftapi openapi spec --out openapi.json`（自动发现项目应用，可 `--app <模块>:<工厂>`） |
 | 生成前端类型 | `swiftapi openapi ts --out clients/ts/types.ts` |
 | 配置自检 | `swiftapi config show` / `swiftapi check` |
 | 启动 | `swiftapi run --port 8001`（带端口预检） |
@@ -275,7 +293,7 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `tenant.trust_header` | `false` | 只有网关会剥离客户端头时才可开启；否则任意调用方能切租户 |
+| `tenant.trust_header` | `false` | 只有网关会剥离客户端头时才可开启；生产还需显式 `allow_trust_header_in_prod=true` |
 | `security.csrf_secret` | 未设 | 未设时回退 `jwt_private_key`；生产两者都缺 → 启动失败 |
 | 限流键 | 已解析租户/主体/IP | 不读原始 `X-Tenant-Id`；缓存关闭时用进程内计数 |
 | CSV 导出 | 中和公式 | `= + - @` 开头加单引号 |
@@ -292,7 +310,8 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 | 出站白名单 | `outbound.allowed_hosts` | 配置化，不用改代码 |
 | 审计防篡改 | `swiftapi audit verify` | 哈希链，改/删任意一行都能定位 |
 
-完整报告：[docs/security/audit-2026-11-30.md](docs/security/audit-2026-11-30.md)。
+完整报告：[audit-2026-11-30](https://github.com/0716gzs/SwiftAPI/blob/main/docs/security/audit-2026-11-30.md)、
+[audit-2026-12-01](https://github.com/0716gzs/SwiftAPI/blob/main/docs/security/audit-2026-12-01.md)（自审，非第三方）。
 
 ### 4. 可观测性（`core/observability`）
 
@@ -578,7 +597,7 @@ tests/
 | 校验模型只能用 `StrictModel` / `OutModel` | ruff `banned-api`（拦 `pydantic.BaseModel`） |
 | `core` / `config` 不得依赖业务模块 | import-linter |
 | 公共 API 无 `Any` | mypy `--strict` |
-| 覆盖率 ≥ 85% | pytest-cov（当前 91.4%，不含脚手架模板） |
+| 覆盖率 ≥ 85% | pytest-cov（当前 87.3%，不含脚手架模板） |
 | 生成物必须能编译/能跑 | `compileall` + 元测试（`test_new_resource.py`） |
 
 ---
@@ -602,20 +621,24 @@ swiftapi run --port 8001                     # 或直接换端口
 | `swift-api startproject <name>` | Django 风格骨架：apps/conf/common/logs/script/nginx + 三级路由 |
 | `swift-api startapp <app>` | 应用骨架：api/crud/model/schema/service + router.py（自动挂载） |
 | `swiftapi new project <name>` | 可运行示例项目（settings / app / models / 迁移说明） |
-| `swiftapi new resource <entity>` | CRUD 竖切六件套 + 2 个通过的测试 |
+| `swiftapi new resource <entity>` | CRUD 竖切六件套 + 3 个通过的测试（`--app` 生成到应用内） |
 | `swiftapi new endpoint <name>` | 单接口自包含文件（默认 501） |
 
-完整流程与硬性规则见上方 [使用规范](#使用规范) 与 [docs/guide/add-endpoint.md](docs/guide/add-endpoint.md)。
+完整流程与硬性规则见上方 [使用规范](#使用规范) 与 [docs/guide/add-endpoint.md](https://github.com/0716gzs/SwiftAPI/blob/main/docs/guide/add-endpoint.md)。
 
 ## 用框架写一个真实项目（可行性验证）
 
 `examples/helpdesk`（工单系统，8 文件 / ~420 行）覆盖：租户表 + 平台表、五层结构、Outbox 事件、后台、文档、迁移。
 
+完整业务服务见 [`services/mall`](https://github.com/0716gzs/SwiftAPI/tree/main/services/mall/README.md)（商品 + 订单）：服务端计价、库存防超卖、订单状态机、HTTP 幂等、乐观锁、租户隔离、Outbox 自动中继、后台与 12 个业务测试；
+压测基线（PG 1000 RPS 读 p95 5.35ms / 50 RPS 写 p95 8.11ms，SQLite 拐点）见
+[mall-load-2026-12-01](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/mall-load-2026-12-01.md)。
+
 ```bash
 pytest tests/e2e -q        # 8 步完整旅程
 ```
 
-验证报告与发现的 6 个真实问题：[docs/ops/feasibility-helpdesk.md](docs/ops/feasibility-helpdesk.md)
+验证报告与发现的 6 个真实问题：[docs/ops/feasibility-helpdesk.md](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/feasibility-helpdesk.md)
 
 ## 实测与定容（k6，2026-11-29）
 
@@ -628,15 +651,19 @@ pytest tests/e2e -q        # 8 步完整旅程
 **保守定容：1000 RPS/实例**（观测安全点 1500 RPS @ p99≈2ms，预留 33% 余量）。
 压测期间宿主机 load average 8，高 RPS 段有噪声；4000 RPS 目标需独立压测机复测。
 
-故障演练（toxiproxy）：DB 断连 / Redis 超时 / 下游 100% 失败 **4/4 通过**，见 [演练报告](docs/ops/drill-2026-11-29.md)。
+故障演练（toxiproxy）：DB 断连 / Redis 超时 / 下游 100% 失败 **4/4 通过**，见 [演练报告](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/drill-2026-11-29.md)。
 
-## 下一步
+## 能力边界（写死，不是 TODO）
 
-1. `core/db/engine.py` + `session.py`：引擎生命周期、只读副本路由、SQLite WAL；
-2. `unit_of_work.py`：用例层事务边界（异常必回滚）；
-3. `crud/base.py`：分页/过滤/排序/软删/乐观锁；
-4. `dialects/`：PG / MySQL / SQLite 适配器与能力矩阵；
-5. `migrate/`：模型内省 → 快照 diff → 确定性 DDL → 执行器（含 SQLite batch 重建）。
+完整矩阵见 [能力矩阵](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/capability-matrix.md)。
+
+- **多租户支持 row / schema / database 三种策略**：row 共享库；schema（PostgreSQL）每租户一个 schema；database 每租户一个库；
+- `hybrid` 未实现，启动即拒绝；物理隔离的 platform 表/中继按租户运行的边界见[能力矩阵](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/capability-matrix.md)；
+- 分页只有 offset，深翻页需业务键；
+- SQLite 删列/改约束不支持，需手写 batch 迁移；
+- Mongo 缓存/文档后端未实现；OTel 导出未实现（`otel_enabled=true` 启动即拒绝）；
+- Outbox 为至少一次投递，不提供分布式事务/Saga；
+- 前端产物只到 TS 类型，不含 SDK。
 
 ---
 

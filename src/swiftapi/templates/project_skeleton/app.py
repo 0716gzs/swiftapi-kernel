@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from __PROJECT__ import models  # noqa: F401 - 导入即注册全部 ORM 模型
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings, load_settings
 from swiftapi.core.http import App

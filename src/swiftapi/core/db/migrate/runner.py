@@ -57,8 +57,9 @@ class MigrationRunner:
 
     async def ensure_history(self) -> None:
         await self.ensure_namespaces({HISTORY_NAMESPACE})
+        # 表名来自适配器的 quote()（受控常量），不是用户输入
         sql = (
-            f"CREATE TABLE IF NOT EXISTS {self._history_qualified} ("
+            f"CREATE TABLE IF NOT EXISTS {self._history_qualified} ("  # nosec B608
             "revision VARCHAR(64) PRIMARY KEY, "
             "checksum VARCHAR(64) NOT NULL, "
             "message VARCHAR(255) NOT NULL, "
@@ -68,7 +69,9 @@ class MigrationRunner:
             await connection.exec_driver_sql(sql)
 
     async def applied(self) -> list[AppliedRevision]:
-        sql = f"SELECT revision, checksum, message, applied_at FROM {self._history_qualified}"
+        sql = (
+            f"SELECT revision, checksum, message, applied_at FROM {self._history_qualified}"  # nosec B608
+        )
         async with self.database.engine.connect() as connection:
             result = await connection.exec_driver_sql(sql)
             rows = [tuple(row) for row in result.fetchall()]
@@ -123,13 +126,23 @@ class MigrationRunner:
             await self._record(connection, revision)
 
     async def _record(self, connection: Any, revision: Revision) -> None:
-        sql = (
-            f"INSERT INTO {self._history_qualified} (revision, checksum, message, applied_at) "
-            f"VALUES ('{revision.revision}', '{revision.checksum}', "
-            f"'{revision.message[:250].replace(chr(39), chr(39) * 2)}', "
-            f"'{datetime.now(UTC).isoformat()}')"
+        from sqlalchemy import text
+
+        # 表名是受控常量；迁移说明是用户输入，必须走绑定参数而不是拼字符串
+        sql = text(
+            f"INSERT INTO {self._history_qualified} "  # nosec B608 - 表名受控，值走绑定参数
+            "(revision, checksum, message, applied_at) "
+            "VALUES (:revision, :checksum, :message, :applied_at)"
         )
-        await connection.exec_driver_sql(sql)
+        await connection.execute(
+            sql,
+            {
+                "revision": revision.revision,
+                "checksum": revision.checksum,
+                "message": revision.message[:250],
+                "applied_at": datetime.now(UTC).isoformat(),
+            },
+        )
 
 
 def describe(statements: list[Statement]) -> str:

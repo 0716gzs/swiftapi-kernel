@@ -2,7 +2,7 @@ PY ?= .venv/bin/python
 PORT ?= 8000
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch test-matrix test-services bench clean
+.PHONY: help install dev run test cov lint fmt type check arch audit test-matrix test-services bench clean
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -14,6 +14,7 @@ help:
 	@echo "make fmt      ruff 格式化"
 	@echo "make type     mypy 严格模式"
 	@echo "make arch     分层依赖检查（import-linter）"
+	@echo "make audit    安全审计（bandit + pip-audit）"
 	@echo "make check    lint + type + arch + test 全量门禁"
 	@echo "make bench    k6 压测（需安装 k6）"
 
@@ -33,17 +34,21 @@ cov:
 	$(PY) -m pytest --cov --cov-report=term-missing
 
 lint:
-	$(PY) -m ruff check src tests
+	$(PY) -m ruff check src tests services
 
 fmt:
-	$(PY) -m ruff format src tests
-	$(PY) -m ruff check --fix src tests
+	$(PY) -m ruff format src tests services
+	$(PY) -m ruff check --fix src tests services
 
 type:
 	$(PY) -m mypy
 
 arch:
 	.venv/bin/lint-imports
+
+audit:
+	$(PY) -m bandit -q -ll -r src
+	$(PY) -m pip_audit --skip-editable --cache-dir .audit-cache
 
 check: lint type arch test
 

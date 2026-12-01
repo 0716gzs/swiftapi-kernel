@@ -47,6 +47,9 @@ def _copy_template(
             target.write_text(_render(entry.read_text(encoding="utf-8"), replacements), encoding="utf-8")
         else:
             target.write_bytes(entry.read_bytes())
+        if entry.suffix == ".sh":
+            # 文本写回会丢掉模板里的执行位：生成后没人能直接 ./script/start.sh
+            target.chmod(0o755)
         written += 1
     return written
 

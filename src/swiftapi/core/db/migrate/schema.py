@@ -9,8 +9,20 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
-from sqlalchemy import MetaData
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Text,
+    Uuid,
+)
 from sqlalchemy.engine import Connection
+from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.inspection import inspect
 
 from swiftapi.core.db.dialects.base import DialectAdapter
@@ -19,10 +31,12 @@ from swiftapi.core.db.dialects.base import DialectAdapter
 @dataclass(frozen=True, slots=True)
 class ColumnSpec:
     name: str
-    type_sql: str
+    type_sql: str  # 生成迁移时那个方言的 SQL（人类阅读 / 旧文件回退用）
     nullable: bool
     primary_key: bool = False
     default: str | None = None
+    # 方言无关的类型标识：执行时按目标方言重新编译，保证同一份迁移能跨方言
+    type_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +98,68 @@ class SchemaSnapshot:
         return cls(tables=tables)
 
 
+def type_key(type_: Any) -> str:
+    """抽象类型 → 方言无关标识（迁移文件里只存这个）。"""
+    impl = getattr(type_, "impl", type_)
+    if isinstance(type_, Uuid) or isinstance(impl, Uuid):
+        return "uuid"
+    if isinstance(type_, DateTime) or isinstance(impl, DateTime):
+        timezone = bool(getattr(type_, "timezone", False) or getattr(impl, "timezone", False))
+        return "timestamp_tz" if timezone else "timestamp"
+    if isinstance(type_, Text) or isinstance(impl, Text):
+        return "text"
+    if isinstance(type_, JSON) or isinstance(impl, JSON):
+        return "json"
+    if isinstance(type_, Boolean) or isinstance(impl, Boolean):
+        return "boolean"
+    if isinstance(type_, BigInteger) or isinstance(impl, BigInteger):
+        return "bigint"
+    if isinstance(type_, Integer) or isinstance(impl, Integer):
+        return "integer"
+    if isinstance(type_, Numeric) or isinstance(impl, Numeric):
+        numeric = type_ if isinstance(type_, Numeric) else impl
+        return f"numeric({numeric.precision},{numeric.scale})"
+    if isinstance(type_, String) or isinstance(impl, String):
+        string = type_ if isinstance(type_, String) else impl
+        return f"varchar({string.length})" if string.length else "text"
+    return f"raw:{type_}"
+
+
+_SIMPLE_TYPES: dict[str, Any] = {
+    "uuid": lambda: Uuid(as_uuid=True),
+    "timestamp_tz": lambda: DateTime(timezone=True),
+    "timestamp": lambda: DateTime(),
+    "text": lambda: Text(),
+    "json": lambda: JSON(),
+    "boolean": lambda: Boolean(),
+    "bigint": lambda: BigInteger(),
+    "integer": lambda: Integer(),
+}
+
+
+def _type_from_key(key: str) -> Any | None:
+    if key.startswith("varchar("):
+        return String(int(key[8:-1]))
+    if key.startswith("numeric("):
+        precision, _, scale = key[8:-1].partition(",")
+        return Numeric(int(precision), int(scale))
+    factory = _SIMPLE_TYPES.get(key)
+    return factory() if factory is not None else None
+
+
+def type_sql_for(column: ColumnSpec, dialect: Dialect) -> str:
+    """按目标方言编译列类型；旧迁移没有 type_key 时回退到保存的 SQL。"""
+    key = column.type_key
+    if not key:
+        return column.type_sql
+    if key.startswith("raw:"):
+        return key[4:]
+    type_ = _type_from_key(key)
+    if type_ is None:
+        return column.type_sql
+    return str(type_.compile(dialect=dialect))
+
+
 def introspect(metadata: MetaData, adapter: DialectAdapter) -> SchemaSnapshot:
     """模型 → 快照（不连数据库）。类型按目标方言编译。"""
     tables: dict[str, TableSpec] = {}
@@ -96,6 +172,7 @@ def introspect(metadata: MetaData, adapter: DialectAdapter) -> SchemaSnapshot:
                 nullable=bool(column.nullable),
                 primary_key=bool(column.primary_key),
                 default=_server_default(column),
+                type_key=type_key(column.type),
             )
             for column in table.columns
         )

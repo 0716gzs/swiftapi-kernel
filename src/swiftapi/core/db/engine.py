@@ -109,16 +109,42 @@ def _install_sql_logging(engine: AsyncEngine, settings: Settings) -> None:
         )
 
 
-def _make_engine(url: str, settings: Settings) -> AsyncEngine:
-    engine = create_async_engine(url, **_engine_kwargs(settings))
+def create_engine_for(
+    url: str,
+    settings: Settings,
+    *,
+    connect_args: dict[str, Any] | None = None,
+    pool_size: int | None = None,
+) -> AsyncEngine:
+    """按 URL 建引擎（租户库/schema 用）。
+
+    传 `pool_size` 时使用租户口径（`tenant.pool_size_per_tenant`），避免每个租户
+    都按主库池大小建连接。
+    """
+    from sqlalchemy.engine import make_url
+
+    backend = make_url(url).get_backend_name()
+    kwargs = _engine_kwargs(settings)
+    if pool_size is not None and backend != "sqlite":
+        kwargs["pool_size"] = pool_size
+        kwargs["max_overflow"] = 0
+    if connect_args:
+        kwargs["connect_args"] = {**kwargs.get("connect_args", {}), **connect_args}
+    engine = create_async_engine(url, **kwargs)
     _install_sql_logging(engine, settings)
-    if settings.database.dialect == "sqlite":
+    if backend == "sqlite":
         _sqlite_pragmas(
             engine,
             wal=settings.database.sqlite.wal,
             busy_timeout_ms=settings.database.sqlite.busy_timeout_ms,
         )
     return engine
+
+
+def _make_engine(
+    url: str, settings: Settings, *, connect_args: dict[str, Any] | None = None
+) -> AsyncEngine:
+    return create_engine_for(url, settings, connect_args=connect_args)
 
 
 @event.listens_for(Session, "before_flush")
@@ -132,9 +158,19 @@ def _mark_dml_write(state: object) -> None:
         state.session.info["swiftapi_wrote"] = True  # type: ignore[attr-defined]
 
 
-def create_database(settings: Settings) -> Database:
-    """构建引擎（不建立连接——连接在首次使用时才创建）。"""
-    engine = _make_engine(settings.database.url.get_secret_value(), settings)
+def create_database(
+    settings: Settings,
+    *,
+    url: str | None = None,
+    connect_args: dict[str, Any] | None = None,
+) -> Database:
+    """构建引擎（不建立连接——连接在首次使用时才创建）。
+
+    `url` / `connect_args` 用于租户独立库、schema search_path 等迁移场景。
+    """
+    engine = _make_engine(
+        url or settings.database.url.get_secret_value(), settings, connect_args=connect_args
+    )
     session_factory = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
@@ -164,4 +200,10 @@ def statement_timeout_sql(settings: Settings) -> str | None:
     return None
 
 
-__all__ = ["Database", "create_database", "ping", "statement_timeout_sql"]
+__all__ = [
+    "Database",
+    "create_database",
+    "create_engine_for",
+    "ping",
+    "statement_timeout_sql",
+]

@@ -11,21 +11,88 @@ concurrency:
 
 jobs:
   quality:
+    name: quality / ${{ matrix.os }} / py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --extra ci
+      - name: lint
+        run: uv run ruff check src examples tests services
+      - name: type
+        run: uv run mypy
+      - name: arch
+        run: uv run lint-imports
+      - name: unit + coverage gate
+        run: uv run pytest tests/unit --cov --cov-fail-under=85 -q
+      - name: example service (mall)
+        run: uv run pytest services/mall/tests -q
+
+  compatibility:
+    name: compatibility / py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --extra ci
+      - run: uv run pytest tests/unit tests/integration services/mall/tests -q
+
+  security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - run: uv pip install --system -e ".[dev]"
-      - name: lint
-        run: ruff check src examples tests
-      - name: type
-        run: mypy
-      - name: arch
-        run: lint-imports
-      - name: unit + coverage gate
-        run: pytest tests/unit --cov --cov-fail-under=85 -q
+      - run: uv sync --extra ci
+      - name: bandit
+        run: uv run bandit -q -ll -r src
+      - name: dependency audit
+        run: uv run pip-audit --skip-editable
+
+  package:
+    name: wheel / py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: build wheel + sdist
+        run: uv build
+      - name: metadata check
+        run: uvx twine check dist/*
+      - name: install wheel into clean venv
+        run: |
+          uv venv .pkg --python ${{ matrix.python }}
+          uv pip install --python .pkg/bin/python dist/*.whl
+      - name: smoke test installed package
+        run: |
+          TMP=$(mktemp -d)
+          .pkg/bin/swiftapi version
+          cd "$TMP"
+          "$GITHUB_WORKSPACE/.pkg/bin/swiftapi" new project demo --path .
+          cd demo
+          "$GITHUB_WORKSPACE/.pkg/bin/swiftapi" check
+          "$GITHUB_WORKSPACE/.pkg/bin/swiftapi" db revision --models demo.models -m init --dir migrations
+          "$GITHUB_WORKSPACE/.pkg/bin/swiftapi" db upgrade --dir migrations
 
   integration:
     runs-on: ubuntu-latest
@@ -71,16 +138,16 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - run: uv pip install --system -e ".[dev]"
+      - run: uv sync --extra dev
       - name: sqlite
-        run: pytest tests/integration -q
+        run: uv run pytest tests/integration -q
       - name: postgres
         env:
           SWIFTAPI_TEST_DATABASE_URL: postgresql+asyncpg://swift:secret@127.0.0.1:5432/swift
-        run: pytest tests/integration -q
+        run: uv run pytest tests/integration -q
       - name: mysql
         env:
           SWIFTAPI_TEST_DATABASE_URL: mysql+asyncmy://swift:secret@127.0.0.1:3306/swift
-        run: pytest tests/integration -q
+        run: uv run pytest tests/integration -q
       - name: e2e + generation meta-tests
-        run: pytest tests/e2e tests/integration/test_new_project.py tests/integration/test_new_resource.py -q
+        run: uv run pytest tests/e2e tests/integration/test_new_project.py tests/integration/test_new_resource.py -q

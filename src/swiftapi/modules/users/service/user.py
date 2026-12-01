@@ -92,7 +92,6 @@ class UserService:
             if user is None:
                 raise UserNotFound(user_id)
             await self.crud.update(self.uow.session, user, payload)
-            user.version += 1
         return user
 
     async def delete(self, user_id: UUID, *, tenant_id: UUID, principal: Principal) -> None:

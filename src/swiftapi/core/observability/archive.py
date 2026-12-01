@@ -1,4 +1,11 @@
-"""日志归档：按周期把 logs/ 下的日志压成 zip，存到指定目录后删除原文件。
+"""日志归档：按周期把 logs/ 下的日志压成 zip，存到指定目录。
+
+关键约束：**不能 unlink 正在写的日志文件**。
+`RotatingFileHandler` 持有打开的 inode，删掉路径后 handler 会继续写一个
+"已删除"的文件——`tail -f logs/app.log` 永远看不到新日志（真实踩过：
+服务启动即归档，之后所有日志凭空消失）。
+因此对顶层 `*.log` 采用**原地截断**（保留 inode），只删除轮转出来的
+`*.log.N` 备份；空文件不参与归档。
 
 约定：
 - 压缩包名 `YYYYmmddHHMMSS.zip`（本地时区，便于人工检索）；
@@ -63,7 +70,9 @@ class LogArchiver:
         return sorted(
             path
             for path in self.log_dir.iterdir()
-            if path.is_file() and (path.name.endswith(".log") or ".log." in path.name)
+            if path.is_file()
+            and (path.name.endswith(".log") or ".log." in path.name)
+            and path.stat().st_size > 0
         )
 
     def is_due(self) -> bool:
@@ -95,7 +104,10 @@ class LogArchiver:
                 bundle.write(path, arcname=path.name)
 
         for path in files:
-            path.unlink(missing_ok=True)
+            if ".log." in path.name:
+                path.unlink(missing_ok=True)  # 轮转备份：没有 handler 持有
+            else:
+                path.write_bytes(b"")  # 活动日志：原地截断，保住 inode
 
         self._state_file().write_text(self.now().isoformat(), encoding="utf-8")
         written = target.stat().st_size

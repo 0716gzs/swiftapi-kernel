@@ -40,4 +40,17 @@ dev.db
 *.swp
 
 # ---- 运行日志 ----
-logs/*.log*
+/logs/
+services/*/logs/*.log*
+services/*/logs/archive/
+
+# ---- 本地压测/发布工具 ----
+dist/
+.tools/
+.audit-cache/
+.uv-cache/
+.uv-python/
+.venv313/
+.pypi-venv/
+.sdist-venv/
+.twine-venv/

@@ -96,6 +96,18 @@ async def test_duplicate_route_rejected() -> None:
     assert "/same" in str(exc.value)
 
 
+async def test_invalid_response_model_rejected_at_registration() -> None:
+    app = App(title="bad-model", version="0", openapi_url="")
+
+    with pytest.raises(TypeError) as exc:
+
+        @app.get("/stats", response_model=dict[str, int])
+        async def stats() -> dict[str, int]:
+            return {"a": 1}
+
+    assert "OutModel" in str(exc.value)
+
+
 async def test_operation_ids_are_unique(app: App) -> None:
     schema = app.openapi()
     ids = [

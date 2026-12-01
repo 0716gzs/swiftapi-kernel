@@ -55,6 +55,19 @@ def test_redis_cache_requires_url() -> None:
     assert "cache.url" in str(exc.value)
 
 
+def test_production_forbids_sqlite_unless_explicit() -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(app={"env": "prod"}, docs={"enabled": False})
+    assert "SQLite" in str(exc.value)
+
+    allowed = Settings(
+        app={"env": "prod"},
+        docs={"enabled": False},
+        database={"allow_sqlite_in_prod": True},
+    )
+    assert allowed.database.allow_sqlite_in_prod is True
+
+
 def test_production_forbids_memory_cache() -> None:
     with pytest.raises(ValidationError) as exc:
         Settings(app={"env": "prod"}, cache={"enabled": True, "backend": "memory"})
@@ -71,6 +84,63 @@ def test_production_requires_admin_allowlist() -> None:
     with pytest.raises(ValidationError) as exc:
         Settings(app={"env": "prod"}, admin={"enabled": True})
     assert "admin.ip_allowlist" in str(exc.value)
+
+
+def test_unimplemented_otel_export_is_rejected() -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(observability={"otel_enabled": True})
+    assert "OTel" in str(exc.value)
+
+
+def test_tenant_strategy_requires_supported_dialect_and_template() -> None:
+    from swiftapi.config.settings import TenantStrategy
+
+    with pytest.raises(ValidationError) as exc:
+        Settings(tenant={"enabled": True, "strategy": "schema"})
+    assert "PostgreSQL" in str(exc.value)
+
+    with pytest.raises(ValidationError) as exc:
+        Settings(tenant={"enabled": True, "strategy": "database"})
+    assert "database_url_template" in str(exc.value)
+
+    schema = Settings(
+        database={"url": "postgresql+asyncpg://u:p@db:5432/app"},
+        tenant={"enabled": True, "strategy": "schema"},
+        docs={"enabled": False},
+    )
+    assert schema.tenant.strategy is TenantStrategy.SCHEMA
+
+    database = Settings(
+        tenant={
+            "enabled": True,
+            "strategy": "database",
+            "database_url_template": "sqlite+aiosqlite:///./{tenant}.db",
+        },
+        docs={"enabled": False},
+    )
+    assert database.tenant.strategy is TenantStrategy.DATABASE
+
+
+def test_production_forbids_trusting_tenant_header() -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(
+            app={"env": "prod"},
+            docs={"enabled": False},
+            tenant={"enabled": True, "trust_header": True},
+        )
+    assert "trust_header" in str(exc.value)
+
+    allowed = Settings(
+        app={"env": "prod"},
+        docs={"enabled": False},
+        database={"allow_sqlite_in_prod": True},
+        tenant={
+            "enabled": True,
+            "trust_header": True,
+            "allow_trust_header_in_prod": True,
+        },
+    )
+    assert allowed.tenant.trust_header is True
 
 
 def test_production_forbids_wildcard_cors() -> None:

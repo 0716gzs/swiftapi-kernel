@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from swiftapi.config.settings import TenantStrategy
@@ -15,10 +15,22 @@ class TenantContext:
     id: UUID
     slug: str
     strategy: TenantStrategy = TenantStrategy.ROW
+    # schema 级：PostgreSQL schema 名（未加引号）
+    schema: str | None = None
+    # database 级：该租户独立库的连接串（含密码，禁止 repr/日志）
+    database_url: str | None = field(default=None, repr=False)
 
     @property
     def is_row(self) -> bool:
         return self.strategy is TenantStrategy.ROW
+
+    @property
+    def is_schema(self) -> bool:
+        return self.strategy is TenantStrategy.SCHEMA
+
+    @property
+    def is_database(self) -> bool:
+        return self.strategy is TenantStrategy.DATABASE
 
 
 _ctx: ContextVar[TenantContext | None] = ContextVar("swiftapi_tenant", default=None)

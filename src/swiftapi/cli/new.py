@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from importlib.resources import files
@@ -60,17 +61,14 @@ def project(
 由 `swiftapi new project` 生成。
 
 ```bash
-# 注意：在**包含 {name}/ 的父目录**执行（否则 import {name} 会失败）
-cd ..
+cd {name}
 
-# 建表
-SWIFTAPI__DATABASE__URL=sqlite+aiosqlite:///./{name}.db \\
-  swiftapi db revision --models {name}.models -m "init" --dir migrations
-SWIFTAPI__DATABASE__URL=sqlite+aiosqlite:///./{name}.db \\
-  swiftapi db upgrade --dir migrations
+# 建表（在项目根目录执行即可，CLI 会自动发现 {name}/settings.py）
+swiftapi db revision --models {name}.models -m "init" --dir migrations
+swiftapi db upgrade --dir migrations
 
-# 启动
-uvicorn --factory {name}.app:create_app --port 8000
+# 启动（自动发现 {name}.app:create_app）
+swiftapi run --port 8000
 ```
 
 ## 本地签发开发令牌（HS256）
@@ -104,9 +102,12 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8000/admin
     if check.returncode != 0:
         console.print(f"[red]生成物编译失败：{check.stderr}[/red]")
         raise typer.Exit(code=1)
+    for cache in destination.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
 
     console.print(f"[green]已生成[/green] {destination}（{written} 个 Python 文件）")
     console.print(
-        f"下一步：cd {destination.parent} && uvicorn --factory {name}.app:create_app"
-        "（从父目录启动，才能 import 包）"
+        f"下一步：cd {destination} && swiftapi db revision --models {name}.models "
+        f"-m init --dir migrations && swiftapi db upgrade --dir migrations"
     )
+    console.print(f"启动：cd {destination} && swiftapi run --port 8000")

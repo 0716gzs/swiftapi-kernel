@@ -57,6 +57,17 @@ class Route:
     param_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.response_model is not None and not (
+            isinstance(self.response_model, type)
+            and issubclass(self.response_model, BaseModel)
+        ):
+            # 裸 dict / list 注解在运行期无法校验，只会变成 500。
+            # 在注册期就拒绝，错误信息直指问题（真实踩过：response_model=dict[str, int]）。
+            raise TypeError(
+                f"response_model 必须是 Pydantic 模型类（BaseModel 子类），"
+                f"收到 {self.response_model!r}（路由 {self.path}）；"
+                "需要字典响应时请定义 OutModel"
+            )
         self.regex, self.param_names = compile_path(self.path)
         if not self.name:
             self.name = getattr(self.handler, "__name__", self.path)

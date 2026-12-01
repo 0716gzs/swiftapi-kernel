@@ -119,7 +119,8 @@ class AppSettings(ConfigGroup):
 
 
 class ServerSettings(ConfigGroup):
-    host: str = "0.0.0.0"
+    # 默认只监听本机：要暴露到公网请显式设置 0.0.0.0（生产由 start.sh/网关决定）
+    host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     workers: int = Field(default=1, ge=1, le=64)
     root_path: str = ""
@@ -151,6 +152,8 @@ class DatabaseSettings(ConfigGroup):
     read_replica_urls: list[SecretStr] = Field(default_factory=list)
     replica_lag_tolerance_ms: int = Field(default=1_000, ge=0)
     sqlite: SqliteSettings = Field(default_factory=SqliteSettings)
+    # SQLite 单写者 + 无并发能力：生产默认拒绝；本地/边缘场景可显式打开
+    allow_sqlite_in_prod: bool = False
 
     @property
     def dialect(self) -> str:
@@ -182,11 +185,16 @@ class TenantSettings(ConfigGroup):
     # 只有确认网关会剥离客户端自带的租户头时才可开启（见 docs/security/…）；
     # 默认关闭，否则任何调用方都能靠改请求头切租户。
     trust_header: bool = False
+    # 生产环境二次确认：确实由网关剥离 header 时才允许打开 trust_header
+    allow_trust_header_in_prod: bool = False
     path_prefix: str = "/t/{tenant}"
     root_domain: str | None = None
     require_resolved: bool = True
     max_pools: int = Field(default=20, ge=1, le=500)
     pool_size_per_tenant: int = Field(default=3, ge=1, le=20)
+    # schema 级：PostgreSQL schema 前缀；database 级：连接串模板，用 {tenant} 占位
+    schema_prefix: str = Field(default="tenant_", min_length=0, max_length=32)
+    database_url_template: SecretStr | None = None
     registry_cache_ttl_s: int = Field(default=60, ge=0)
     default_slug: str = "default"
 
@@ -209,6 +217,15 @@ class MessagingSettings(ConfigGroup):
     max_retries: int = Field(default=12, ge=0, le=100)
     visibility_timeout_s: int = Field(default=30, ge=1)
     dead_letter_ttl_s: int = Field(default=604_800, ge=0)
+    # Outbox 中继：把业务事务里写下的事件投递到总线。
+    # 默认关闭（进程内总线只适合单实例；多副本时由运维职责决定谁来跑）。
+    # 多副本部署请只让一个副本开启，或换 redis_streams/rabbitmq。
+    outbox_relay_enabled: bool = False
+    outbox_relay_interval_s: float = Field(default=1.0, gt=0, le=60)
+    outbox_relay_batch_size: int = Field(default=100, ge=1, le=1000)
+    outbox_relay_max_attempts: int = Field(default=12, ge=1, le=100)
+    # 租约：中继 claim 一行后占用多久。进程崩溃时其它副本最多等这么久接手。
+    outbox_relay_lease_s: float = Field(default=60.0, gt=0, le=3600)
 
 
 class DocumentSettings(ConfigGroup):
@@ -413,14 +430,17 @@ class Settings(BaseSettings):
     def _check_database(self) -> list[str]:
         problems: list[str] = []
         if self.database.dialect == "sqlite":
+            if self.is_prod and not self.database.allow_sqlite_in_prod:
+                problems.append(
+                    "生产环境禁止 SQLite（单写者、1000 RPS 实测超时）；"
+                    "请改用 PostgreSQL/MySQL，或显式 database.allow_sqlite_in_prod=true"
+                )
             if self.server.workers != 1:
                 problems.append(
                     "SQLite 为单写者，SWIFTAPI__SERVER__WORKERS 必须为 1（架构文档 §16.7）"
                 )
             if self.database.read_replica_urls:
                 problems.append("SQLite 不支持只读副本，请清空 read_replica_urls")
-            if self.tenant.strategy is TenantStrategy.DATABASE:
-                problems.append("SQLite 不支持 database 级租户隔离（架构文档 §17.8）")
         total_conns = (self.database.pool_size + self.database.max_overflow) * self.server.workers
         if total_conns > self.database.max_connections:
             problems.append(
@@ -488,10 +508,36 @@ class Settings(BaseSettings):
             and self.tenant.root_domain is None
         ):
             problems.append("tenant.resolver 含 subdomain 时必须配置 tenant.root_domain")
+        if self.tenant.strategy is TenantStrategy.SCHEMA and self.database.dialect != "postgresql":
+            problems.append("schema 级租户隔离只支持 PostgreSQL（其它方言请用 database 级）")
+        if self.tenant.strategy is TenantStrategy.HYBRID:
+            problems.append("hybrid 租户策略尚未实现（row / schema / database 已实现）")
+        if (
+            self.tenant.strategy is TenantStrategy.DATABASE
+            and self.tenant.database_url_template is None
+        ):
+            problems.append(
+                "database 级租户隔离必须配置 tenant.database_url_template（用 {tenant} 占位）"
+            )
+        if (
+            self.is_prod
+            and self.tenant.trust_header
+            and not self.tenant.allow_trust_header_in_prod
+        ):
+            problems.append(
+                "生产环境禁止 tenant.trust_header=true（任意调用方可用请求头切租户）；"
+                "确认网关会剥离客户端头后，显式设置 "
+                "tenant.allow_trust_header_in_prod=true"
+            )
         return problems
 
     def _check_ops(self) -> list[str]:
         problems: list[str] = []
+        if self.observability.otel_enabled:
+            problems.append(
+                "observability.otel_enabled 尚未实现：当前只提供 trace_id 贯穿与结构化日志，"
+                "OTel 导出在路线图中"
+            )
         if self.admin.enabled and self.is_prod and not self.admin.ip_allowlist:
             problems.append("生产环境启用管理后台必须配置 admin.ip_allowlist（架构文档 §22.9）")
         if self.docs.enabled and self.is_prod and not self.docs.require_auth:
@@ -524,6 +570,7 @@ class Settings(BaseSettings):
             "messaging": {
                 "enabled": self.messaging.enabled,
                 "backend": self.messaging.backend.value,
+                "outbox_relay": self.messaging.outbox_relay_enabled,
             },
             "document": {"enabled": self.document.enabled, "database": self.document.database},
             "rate_limit": {
@@ -593,14 +640,34 @@ def _extract_settings(obj: Any, module_path: str) -> dict[str, Any]:
     )
 
 
-def _load_settings_module(module_path: str) -> dict[str, Any]:
+def _import_settings_module(module_path: str) -> Any:
+    """导入 settings 模块；允许在项目根目录用 `<包名>.conf.settings`。
+
+    生成的项目结构是 `<parent>/<package>/conf/settings.py`，包目录的**父级**
+    才是导入根。不补这一步时，`cd 项目 && swiftapi check -s mall.conf.settings`
+    会报 ModuleNotFoundError（脚手架 README 正是这么写的）。
+    """
     try:
-        module = importlib.import_module(module_path)
+        return importlib.import_module(module_path)
     except ImportError as exc:
+        top = module_path.split(".", 1)[0]
+        for candidate in (Path.cwd(), Path.cwd().parent):
+            if (candidate / top / "__init__.py").is_file():
+                root = str(candidate)
+                if root not in sys.path:
+                    sys.path.insert(0, root)
+                try:
+                    return importlib.import_module(module_path)
+                except ImportError:
+                    break
         raise SettingsError(
             f"无法导入 settings 模块 {module_path!r}：{exc}。"
             f"请检查 PYTHONPATH，或设置 {SETTINGS_MODULE_ENV} 为可导入的模块路径"
         ) from exc
+
+
+def _load_settings_module(module_path: str) -> dict[str, Any]:
+    module = _import_settings_module(module_path)
 
     for attribute in ("settings", "SETTINGS", "Settings"):
         candidate = getattr(module, attribute, None)
@@ -647,9 +714,14 @@ def discover_settings_module(start: Path | None = None) -> tuple[str, Path] | No
     """
     current = (start or Path.cwd()).resolve()
     for candidate in (current, *current.parents):
-        conf = candidate / "conf" / "settings.py"
-        if conf.is_file() and (candidate / "__init__.py").is_file():
+        if not (candidate / "__init__.py").is_file():
+            continue
+        # Django 布局（startproject）：<pkg>/conf/settings.py
+        if (candidate / "conf" / "settings.py").is_file():
             return f"{candidate.name}.conf.settings", candidate
+        # 平铺布局（new project）：<pkg>/settings.py + <pkg>/app.py
+        if (candidate / "settings.py").is_file() and (candidate / "app.py").is_file():
+            return f"{candidate.name}.settings", candidate
     return None
 
 

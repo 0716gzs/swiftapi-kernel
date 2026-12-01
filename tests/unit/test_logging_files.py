@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from swiftapi.config.settings import Settings
 from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.db.engine import create_database
+from swiftapi.core.observability.archive import LogArchiver
 from swiftapi.core.observability.logging import configure_logging, get_logger
 from swiftapi.db import BaseModel, ShortText, SoftDeleteMixin, TenantScopedModel, UUIDType
 
@@ -197,3 +198,20 @@ def test_file_logging_off_writes_nothing(tmp_path: Path, _restore_logging: None)
     get_logger("swiftapi.app").info("app.event")
     _flush()
     assert not (tmp_path / "logs").exists()
+
+
+def test_archive_does_not_break_open_handlers(
+    log_settings: Settings, _restore_logging: None
+) -> None:
+    """归档后日志必须还能继续写：unlink 打开的文件会让后续日志"消失"。"""
+    configure_logging(log_settings)
+    logger = get_logger("swiftapi.app")
+    logger.info("before.archive")
+    _flush()
+
+    LogArchiver(log_settings).archive()
+    logger.info("after.archive")
+    _flush()
+
+    app_log = _read(Path(log_settings.observability.log_dir) / "app.log")
+    assert "after.archive" in app_log

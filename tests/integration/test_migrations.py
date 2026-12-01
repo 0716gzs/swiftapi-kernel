@@ -21,7 +21,7 @@ from swiftapi.core.db.migrate.runner import (
     MigrationDestructive,
     MigrationRunner,
 )
-from swiftapi.core.db.migrate.schema import SchemaSnapshot, introspect
+from swiftapi.core.db.migrate.schema import SchemaSnapshot, introspect, type_sql_for
 from swiftapi.db import BaseModel, ShortText, UUIDType
 
 
@@ -93,6 +93,32 @@ async def test_revision_then_upgrade_creates_table(
     assert statements, "首次迁移必须产出 DDL"
     assert await _has_account(database, settings)
     assert [item.revision for item in await runner.applied()]
+
+
+async def test_snapshot_generated_on_sqlite_applies_to_current_dialect(
+    tmp_path: Path, database: Database, settings: Settings
+) -> None:
+    """同一份迁移必须跨方言：snapshot 里存 type_key，执行时按目标方言编译。"""
+    sqlite_target = introspect(BaseModel.metadata, get_adapter("sqlite"))
+    target = SchemaSnapshot(tables={"billing.account": sqlite_target.tables["billing.account"]})
+    directory = tmp_path / "migrations"
+    write_revision(directory, message="generated on sqlite", previous=None, target=target)
+
+    runner = MigrationRunner(database, get_adapter(settings.database.dialect))
+    statements = await runner.upgrade(load_chain(directory))
+
+    assert statements, "跨方言迁移必须产出 DDL"
+    assert await _has_account(database, settings)
+
+
+def test_portable_type_keys_compile_to_each_dialect() -> None:
+    target = introspect(BaseModel.metadata, get_adapter("sqlite"))
+    columns = {column.name: column for column in target.tables["billing.account"].columns}
+    assert type_sql_for(columns["id"], get_adapter("postgresql").dialect_cls()) == "UUID"
+    assert (
+        type_sql_for(columns["email"], get_adapter("mysql").dialect_cls())
+        == "VARCHAR(120)"
+    )
 
 
 async def test_second_upgrade_is_noop(

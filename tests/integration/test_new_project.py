@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -28,6 +29,7 @@ def test_new_project_is_importable(tmp_path) -> None:
     assert (package / "models.py").exists()
     assert (package / "README.md").exists()
     assert "__PROJECT__" not in (package / "app.py").read_text()
+    assert not list(package.rglob("__pycache__")), "生成物不应带 __pycache__"
 
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     check = subprocess.run(
@@ -46,3 +48,27 @@ def test_new_project_refuses_existing_dir(tmp_path) -> None:
     result = _run(["new", "project", "dup", "--path", str(tmp_path)])
     assert result.returncode == 1
     assert "已存在" in result.stdout + result.stderr
+
+
+def test_new_project_cli_works_in_project_root(tmp_path) -> None:
+    """标准开发循环：在 new project 生成的根目录直接跑 CLI。"""
+    assert _run(["new", "project", "demo", "--path", str(tmp_path)]).returncode == 0
+    project = tmp_path / "demo"
+
+    shown = _run(["config", "show", "--json"], cwd=str(project))
+    assert shown.returncode == 0, shown.stderr
+    payload = json.loads(shown.stdout)
+    assert payload["settings"]["app"]["name"] == "demo"
+
+    revised = _run(
+        ["db", "revision", "--models", "demo.models", "-m", "init", "--dir", "migrations"],
+        cwd=str(project),
+    )
+    assert revised.returncode == 0, revised.stdout + revised.stderr
+    assert list((project / "migrations").glob("*.py"))
+
+    spec_path = project / "spec.json"
+    exported = _run(["openapi", "spec", "--out", str(spec_path)], cwd=str(project))
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    paths = json.loads(spec_path.read_text(encoding="utf-8"))["paths"]
+    assert "/api/v1/tickets" in paths

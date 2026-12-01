@@ -14,11 +14,12 @@ from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticModel
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from swiftapi.core.db.base_model import BaseModel
-from swiftapi.core.errors.base import InvalidArgument, NotFound, TenantRequired
+from swiftapi.core.errors.base import InvalidArgument, NotFound, TenantRequired, VersionConflict
 from swiftapi.core.observability.logging import CRUD_LOGGER, get_logger
 
 MAX_LIMIT = 100
@@ -178,15 +179,37 @@ class CRUDBase[ModelT: BaseModel]:
             if isinstance(values, PydanticModel)
             else dict(values)
         )
-        protected = {"id", "tenant_id", "created_at"}
+        protected = {"id", "tenant_id", "created_at", "version"}
         unknown = set(data) - self._columns
         if unknown:
             raise InvalidArgument(f"未知字段: {sorted(unknown)}（{self.model.__name__}）")
-        for key, value in data.items():
-            if key in protected:
-                continue
-            setattr(instance, key, value)
-        await session.flush()
+        data = {key: value for key, value in data.items() if key not in protected}
+
+        if "version" in self._columns:
+            # 乐观锁：`WHERE version = 读取时的值`，0 行即并发冲突。
+            # 只靠 ORM setattr + flush 是 last-write-wins，会静默覆盖别人的修改。
+            current = cast(Any, instance)
+            expected = int(current.version)
+            conditions = [self._entity.id == current.id]
+            if "tenant_id" in self._columns:
+                conditions.append(self._entity.tenant_id == current.tenant_id)
+            statement = (
+                update(self.model)
+                .where(*conditions, self._entity.version == expected)
+                .values(**data, version=expected + 1)
+            )
+            result = await session.execute(statement)
+            if not cast(CursorResult[Any], result).rowcount:
+                raise VersionConflict(
+                    f"{self.model.__name__} {getattr(instance, 'id', '')} 已被其他请求修改"
+                    f"（期望 version={expected}）"
+                )
+            await session.refresh(instance)
+        else:
+            for key, value in data.items():
+                setattr(instance, key, value)
+            await session.flush()
+
         logger.info(
             "crud.update",
             model=self.model.__name__,

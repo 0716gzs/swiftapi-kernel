@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.1.0
+
+首个可安装版本（PyPI 预览）。
+
+### 内核
+
+- 自研 ASGI 微框架：路由、参数绑定、problem+json 错误契约、OpenAPI 3.1、纯 ASGI 中间件；
+- 统一 `Settings`（Django 风格模块 + 环境变量 + `.env`），启动期校验非法组合；
+- 显式 DI 容器（singleton / request / transient，启动期依赖图校验）；
+- 数据层：`BaseModel` / `TenantScopedModel`、`CRUDBase`（分页/过滤/排序/软删/乐观锁）、
+  `UnitOfWork`（一用例一事务）、迁移引擎（目标快照 + 方言 DDL）；
+- 多租户：row / schema（PostgreSQL）/ database（PG/MySQL/SQLite 文件）三种策略；
+  JWT / path / subdomain / header 解析，查询级自动注入租户条件；
+  `db upgrade --tenant-schema` / `--database-url` 初始化物理隔离租户；
+- 韧性：出站客户端（SSRF 防护 + 舱壁/熔断/重试）、缓存、限流、JWT、Outbox + 中继 + 消费幂等；
+- 运维面：`/livez` `/readyz` `/metrics`、四路日志、日志归档、管理后台、审计哈希链、TS 类型生成。
+
+### 脚手架
+
+- `swift-api startproject / startapp`（Django 三级路由）；
+- `swiftapi new project / resource / endpoint`（平铺资源竖切与单接口）；
+- `new endpoint --app` 支持生成到 Django 风格的 `apps/<app>/api/`；
+- 两种项目布局均可从项目根目录直接执行 `swiftapi run` / `db` / `openapi`。
+
+### 修复（本版本收尾）
+
+- 移除 `starlette` 残留导入，恢复"零 Web 框架依赖"；
+- 补全基础依赖 `httpx` / `aiosqlite` / `uvicorn`，`pip install` 后开箱可运行；
+- `swiftapi run` 与 `openapi spec/ts` 自动发现项目应用，不再导出内核空契约；
+- 两种项目布局（`new project` 平铺 / `startproject` Django）都能在项目根执行 CLI；
+- Outbox 中继接入 lifespan（`messaging.outbox_relay_enabled`）；
+- Outbox 多副本安全：PG/MySQL `SKIP LOCKED` + 租约 CAS claim；崩溃后最多等一个租约；
+- 日志归档改为原地截断，避免删除正在写入的 inode；
+- `CRUDBase.update` 真正执行 `WHERE version = ?` 乐观锁，冲突返回 409；
+- **迁移跨方言修复**：迁移文件存方言无关的 `type_key`，执行时按目标方言编译
+  （修复 SQLite 生成的迁移在 PostgreSQL 上创建 `CHAR(32)` / `DATETIME` 导致失败）；
+- `new resource --app` 生成到 Django 风格 `apps/<app>/{model,schema,service,api}` 并自动登记 `models.py`；
+- `swiftapi check` 构建项目应用并生成 OpenAPI，路由 import 错误在 check 阶段暴露；
+- sdist 白名单化（不再打包 `.venv` / 本地数据库），补充 `py.typed` 与 PEP 639 许可证元数据；
+- 生产环境禁止 `tenant.trust_header=true`，除非显式确认 `allow_trust_header_in_prod`；
+- `schema` / `database` 物理隔离落地（租户路由 + search_path/独立库 + 迁移入口）；
+- 生产环境默认禁止 SQLite（`allow_sqlite_in_prod` 可显式豁免）；
+- 默认监听地址改为 `127.0.0.1`，公网部署需显式 `0.0.0.0`；
+- 安全门禁：`bandit -ll` + `pip-audit`（CI security job / `make audit`）；
+- 发布工程：`release.yml`（Trusted Publishing）、`SECURITY.md`、`RELEASING.md`、
+  CI 覆盖 Ubuntu/macOS/Windows + Python 3.12/3.13 + wheel/sdist 干净安装。

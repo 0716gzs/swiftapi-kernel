@@ -75,3 +75,66 @@ def test_generated_resource_without_idempotency(tmp_path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "2 passed" in result.stdout
+
+
+def test_generated_resource_into_django_app(tmp_path) -> None:
+    """`--app` 生成到 apps/<app>/ 分层目录，自动登记模型，测试可直接跑。"""
+    project = tmp_path / "demo"
+    assert _run(["swiftapi.cli.main", "startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    assert _run(["swiftapi.cli.main", "startapp", "orders"], cwd=project).returncode == 0
+
+    created = _run(
+        [
+            "swiftapi.cli.main",
+            "new",
+            "resource",
+            "shipment",
+            "--project",
+            "demo",
+            "--path",
+            str(tmp_path),
+            "--app",
+            "orders",
+            "--prefix",
+            "shipments",
+        ]
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+
+    app_root = project / "apps" / "orders"
+    for expected in (
+        "model/shipment.py",
+        "schema/shipment.py",
+        "service/shipment.py",
+        "api/shipment.py",
+        "test_shipment.py",
+    ):
+        assert (app_root / expected).exists(), expected
+    assert "from demo.apps.orders.model.shipment import Shipment" in (
+        project / "models.py"
+    ).read_text()
+
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    result = _run(
+        ["pytest", "apps/orders/test_shipment.py", "-q", "-p", "no:cacheprovider"],
+        cwd=project,
+        env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 passed" in result.stdout
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import demo.app as m; app=m.create_app();"
+            "print([p for p in app.openapi()['paths'] if 'shipments' in p])",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert "/api/v1/orders/shipments" in probe.stdout

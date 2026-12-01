@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,14 +8,28 @@ version = "0.1.0"
 description = "异步微服务工程内核：Pydantic 契约、显式 DI、用例层事务、Outbox、多方言、多租户"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "SwiftAPI" }]
-keywords = ["fastapi", "async", "microservice", "pydantic", "multi-tenant"]
+keywords = [
+  "asgi",
+  "async",
+  "microservice",
+  "pydantic",
+  "sqlalchemy",
+  "multi-tenant",
+  "outbox",
+  "fastapi-alternative",
+]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
   "Programming Language :: Python :: 3.12",
-  "Framework :: FastAPI",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
   "License :: OSI Approved :: Apache Software License",
 ]
+
 dependencies = [
   "pydantic>=2.9",
   "pydantic-settings>=2.6",
@@ -26,6 +40,10 @@ dependencies = [
   "pyjwt[crypto]>=2.9",
   "typer>=0.15",
   "rich>=13.9",
+  # 默认配置开箱即用：SQLite 驱动 + 出站客户端 + CLI 启动
+  "aiosqlite>=0.20",
+  "httpx>=0.27",
+  "uvicorn>=0.32",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +53,19 @@ postgres = ["asyncpg>=0.30"]
 mysql = ["asyncmy>=0.2"]
 cache = ["redis>=5.0"]
 rabbitmq = ["aio-pika>=9.4"]
+ci = [
+  "uvicorn[standard]>=0.32",
+  "aiosqlite>=0.20",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=6.0",
+  "httpx>=0.28",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "import-linter>=2.1",
+  "bandit>=1.7",
+  "pip-audit>=2.7",
+]
 dev = [
   "uvicorn[standard]>=0.32",
   "aiosqlite>=0.20",
@@ -49,7 +80,17 @@ dev = [
   "ruff>=0.8",
   "mypy>=1.13",
   "import-linter>=2.1",
+  "bandit>=1.7",
+  "pip-audit>=2.7",
 ]
+
+
+[project.urls]
+Homepage = "https://github.com/0716gzs/SwiftAPI"
+Documentation = "https://github.com/0716gzs/SwiftAPI#readme"
+Repository = "https://github.com/0716gzs/SwiftAPI"
+Issues = "https://github.com/0716gzs/SwiftAPI/issues"
+Changelog = "https://github.com/0716gzs/SwiftAPI/blob/main/CHANGELOG.md"
 
 [project.scripts]
 swiftapi = "swiftapi.cli.main:main"
@@ -58,9 +99,33 @@ swift-api = "swiftapi.cli.main:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/swiftapi"]
 
+[tool.hatch.build.targets.sdist]
+# 不写白名单时，hatch 会把 .venv / 本地 db / 日志一起打进 sdist（实测 29MB）
+only-include = [
+  "src/swiftapi",
+  "tests",
+  "examples",
+  "services/mall",
+  "README.md",
+  "CHANGELOG.md",
+  "SECURITY.md",
+  "RELEASING.md",
+  "LICENSE",
+  "pyproject.toml",
+]
+exclude = [
+  "**/__pycache__",
+  "**/*.pyc",
+  "services/mall/*.db",
+  "services/mall/logs",
+  "services/mall/clients",
+  "services/mall/openapi.json",
+  "examples/**/*.db",
+]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["tests"]
+testpaths = ["tests", "services/mall/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-q --strict-markers"
@@ -137,3 +202,14 @@ name = "config 不得依赖 app / core"
 type = "forbidden"
 source_modules = ["swiftapi.config"]
 forbidden_modules = ["swiftapi.app", "swiftapi.core"]
+
+[tool.bandit]
+exclude_dirs = ["tests", "src/swiftapi/templates", ".venv", "services"]
+skips = [
+  "B101", # assert 用于启动期不变量
+  "B105", # "changed" 之类文案误报
+  "B311", # 非安全用途的随机（重试抖动/采样）
+  "B404", # CLI 调用 compileall / lsof，命令与参数均为固定值
+  "B603",
+  "B607",
+]

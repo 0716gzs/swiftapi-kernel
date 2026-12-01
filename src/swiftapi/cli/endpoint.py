@@ -75,20 +75,34 @@ def create_endpoint(
     route: str = typer.Option("", "--route", help="路由模板，默认 /<name>"),
     prefix: str = typer.Option("", "--prefix", help="路由前缀，默认 /<name 的复数猜测>"),
     permission: str = typer.Option("", "--permission", help="所需权限，默认 <project>:write"),
+    app: str | None = typer.Option(
+        None, "--app", help="生成到 <app-dir>/<app>/api/（Django 风格三级路由）"
+    ),
+    app_dir: str = typer.Option("apps", "--app-dir", help="应用目录（配合 --app）"),
     dry_run: bool = typer.Option(False, "--dry-run", help="只打印，不写文件"),
 ) -> None:
-    """在 <project>/endpoints/ 下生成一个自包含端点文件。"""
+    """生成一个自包含端点文件（默认 <project>/endpoints/，`--app` 落到应用内）。"""
     project_dir = Path(path) / project
-    endpoints_dir = project_dir / "endpoints"
     if not project_dir.is_dir():
         console.print(f"[red]找不到项目目录: {project_dir}[/red]")
         raise typer.Exit(code=1)
-    endpoints_dir.mkdir(exist_ok=True)
 
     method_upper = method.upper()
     if method_upper not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
         console.print(f"[red]不支持的方法: {method}[/red]")
         raise typer.Exit(code=1)
+
+    # Django 风格：app 的 api/__init__.py 会自动扫描本目录，无需改任何既有文件
+    if app is not None:
+        app_path = project_dir / app_dir / app
+        if not app_path.is_dir():
+            console.print(f"[red]找不到应用目录: {app_path}[/red]")
+            console.print(f"  先用 swift-api startapp {app} 生成应用")
+            raise typer.Exit(code=1)
+        endpoints_dir = app_path / "api"
+    else:
+        endpoints_dir = project_dir / "endpoints"
+    endpoints_dir.mkdir(parents=True, exist_ok=True)
 
     file_name = re.sub(r"[^a-z0-9_]", "_", name.lower()) + ".py"
     target = endpoints_dir / file_name
@@ -102,24 +116,28 @@ def create_endpoint(
 
     # `--route` 是完整路径；`--prefix` 只是 Router 前缀。
     # 两者都写全时自动去重，避免生成 /orders/orders/{id}/refund。
-    if prefix:
+    if app is not None:
+        # app 内路由相对于 /api/v1/<app>，默认不再猜前缀
+        normalized_prefix = f"/{prefix.strip('/')}" if prefix.strip("/") else ""
+        tag = app
+    elif prefix:
         normalized_prefix = "/" + prefix.strip("/")
-        handler_path = (
-            full_route[len(normalized_prefix) :]
-            if full_route.startswith(normalized_prefix)
-            else full_route
-        )
+        tag = name.split("_")[0]
     else:
         parts = full_route.split("/", 2)
         normalized_prefix = f"/{parts[1]}" if len(parts) > 1 and parts[1] else ""
-        handler_path = full_route[len(normalized_prefix) :]
+        tag = name.split("_")[0]
+
+    handler_path = full_route
+    if normalized_prefix and handler_path.startswith(normalized_prefix):
+        handler_path = handler_path[len(normalized_prefix) :]
     route_path = handler_path or "/"
     prefix = normalized_prefix
     model = _camel(name)
     content = _TEMPLATE.format(
         title=name.replace("_", " "),
         prefix=prefix,
-        tag=name.split("_")[0],
+        tag=tag,
         path=route_path,
         method=method_upper.lower(),
         status=201 if method_upper == "POST" else 200,
@@ -143,8 +161,9 @@ def create_endpoint(
         console.print(f"[red]生成物编译失败：{check.stderr}[/red]")
         raise typer.Exit(code=1)
 
+    mount = f"/api/v1/{app}" if app is not None else ""
     console.print(f"[green]已生成[/green] {target}")
     console.print(
-        f"启动后即生效（自动装配）：uvicorn --factory {project}.app:create_app。"
+        f"启动后即生效（自动装配）：{mount}{prefix}{route_path}；"
         f"当前返回 501，请实现 {name}()。"
     )

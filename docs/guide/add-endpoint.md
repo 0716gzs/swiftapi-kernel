@@ -48,6 +48,20 @@ curl -X POST localhost:8000/tickets/xxx/assign -H "Authorization: Bearer $TOKEN"
 # -> 501 NOT_IMPLEMENTED（不是假装 200）
 ```
 
+### Django 风格项目：生成到应用内
+
+`startproject` 生成的项目用三级路由（项目 → app → api），此时加 `--app`：
+
+```bash
+swiftapi new endpoint daily_sales \
+  --project mall --app sales \
+  --method GET --route "/reports/daily" --permission sales:manage
+```
+
+生成 `mall/apps/sales/api/daily_sales.py`，路由**相对于** `/api/v1/sales`，
+`apps/sales/api/__init__.py` 会自动扫描装配，同样不需要改任何既有文件。
+`--app-dir` 可指定自定义应用目录（默认 `apps`）。
+
 ## 方式一之外：直接要一套 CRUD
 
 ```bash

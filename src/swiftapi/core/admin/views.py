@@ -1311,7 +1311,7 @@ def build_admin_router(
         item = registry.get(slug)
         if item is None:
             raise NotFound(f"未注册的后台模型: {slug}")
-        if not item.can_edit:
+        if not item.can_edit or item.form_schema is None:
             raise PermissionDenied("该模型不允许后台编辑")
         form = await _form(request, identity)
         parsed_id = _parse_pk(item, obj_id)
@@ -1988,7 +1988,8 @@ def _detail_page(
     column_map = {column.name: column for column in columns}
 
     pk_names = {column.name for column in columns if column.primary_key}
-    field_names = [name for name in item.form_schema.model_fields if name not in pk_names]
+    schema_fields = item.form_schema.model_fields if item.form_schema is not None else {}
+    field_names = [name for name in schema_fields if name not in pk_names]
     inputs = ""
     for name in field_names:
         column = column_map.get(name)

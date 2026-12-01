@@ -90,3 +90,22 @@ def test_cli_config_show_reports_source(tmp_path: Path) -> None:
     payload = json.loads(result.stdout)
     assert payload["source"]["module"] == "demo.conf.settings"
     assert payload["settings"]["app"]["name"] == "discovered-app"
+
+
+def test_discovers_flat_project_layout(tmp_path: Path, monkeypatch) -> None:
+    """`new project` 布局：<pkg>/settings.py + app.py（没有 conf/）。"""
+    project = tmp_path / "flat"
+    project.mkdir()
+    (project / "__init__.py").write_text("", encoding="utf-8")
+    (project / "app.py").write_text("", encoding="utf-8")
+    (project / "settings.py").write_text(
+        'settings = {"app": {"name": "flat-app", "env": "test"}, "docs": {"enabled": False}}',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(project)
+
+    found = discover_settings_module()
+    assert found is not None
+    assert found[0] == "flat.settings"
+    settings = load_settings()
+    assert settings.app.name == "flat-app"

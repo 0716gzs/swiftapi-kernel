@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -143,3 +144,32 @@ async def test_consumer_idempotency(database: Database) -> None:
         await session.commit()
 
     assert ProcessedEvent.__tablename__ == "processed_event"
+
+
+async def test_two_relays_do_not_publish_same_event_twice(database: Database) -> None:
+    """多副本：同一行只能被一个中继 claim（SKIP LOCKED 或租约 CAS）。"""
+    uow = UnitOfWork(database.session_factory)
+    async with uow:
+        for index in range(10):
+            await add_event(
+                uow.session,
+                EventEnvelope(event_type="user.created", payload={"index": index}),
+            )
+
+    bus = InProcessBus()
+    received: list[str] = []
+
+    async def handler(envelope: EventEnvelope) -> None:
+        received.append(str(envelope.event_id))
+
+    bus.subscribe("user.created", handler)
+    first = OutboxRelay(database.session_factory, bus, batch_size=100)
+    second = OutboxRelay(database.session_factory, bus, batch_size=100)
+
+    results = await asyncio.gather(first.run_once(), second.run_once())
+    assert sum(result.published for result in results) == 10
+    assert len(received) == 10
+    assert len(set(received)) == 10
+
+    rows = await _outbox_rows(database)
+    assert all(row.status == PUBLISHED for row in rows)

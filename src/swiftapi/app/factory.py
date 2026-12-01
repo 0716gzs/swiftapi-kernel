@@ -17,6 +17,7 @@ from swiftapi.core.cache.factory import create_cache
 from swiftapi.core.container import Container, Provider, Scope
 from swiftapi.core.db.engine import Database, create_database, ping
 from swiftapi.core.db.health import HealthRegistry
+from swiftapi.core.db.tenant_router import TenantDatabaseRouter
 from swiftapi.core.db.unit_of_work import UnitOfWork
 from swiftapi.core.docs.router import build_docs_router
 from swiftapi.core.errors.handlers import register_exception_handlers
@@ -36,17 +37,26 @@ from swiftapi.modules.users.schema.user import UserUpdate
 from swiftapi.version import __version__
 
 
-def build_container(settings: Settings, database: Database) -> Container:
+def build_container(
+    settings: Settings,
+    database: Database,
+    tenant_router: TenantDatabaseRouter | None = None,
+) -> Container:
     """注册内核级 provider。业务模块的自有 provider 由应用自己注册。"""
     container = Container()
     container.register_value("settings", settings)
     container.register_value("database", database)
+    router = tenant_router or TenantDatabaseRouter(database, settings)
+    container.register_value("tenant_router", router)
 
-    async def _make_uow(database: Database) -> UnitOfWork:
-        return UnitOfWork(database.session_factory)
+    async def _make_uow(tenant_router: TenantDatabaseRouter) -> UnitOfWork:
+        from swiftapi.core.tenant.context import current_tenant
+
+        factory = await tenant_router.session_factory(current_tenant())
+        return UnitOfWork(factory)
 
     container.register(
-        Provider(key="uow", factory=_make_uow, scope=Scope.REQUEST, deps=("database",))
+        Provider(key="uow", factory=_make_uow, scope=Scope.REQUEST, deps=("tenant_router",))
     )
     return container
 
@@ -79,7 +89,8 @@ def build_app(
     metrics.mark_info(version=__version__, env=settings.app.env.value)
 
     database = create_database(settings)
-    container = build_container(settings, database)
+    tenant_router = TenantDatabaseRouter(database, settings)
+    container = build_container(settings, database, tenant_router)
     health = HealthRegistry(timeout_s=1.0, cache_ttl_s=5.0)
 
     async def _check_settings() -> None:
@@ -112,6 +123,7 @@ def build_app(
 
     app.state.settings = settings
     app.state.database = database
+    app.state.tenant_router = tenant_router
     app.state.outbound = OutboundClient.from_settings(settings)
     app.state.container = container
     app.state.health = health
@@ -127,7 +139,15 @@ def build_app(
     if settings.security.jwt_public_key is not None or settings.security.jwt_private_key is not None:
         verifier = JwtVerifier(settings)
 
-    catalog = StaticTenantCatalog(strategy=settings.tenant.strategy)
+    catalog = StaticTenantCatalog(
+        strategy=settings.tenant.strategy,
+        schema_prefix=settings.tenant.schema_prefix,
+        database_url_template=(
+            settings.tenant.database_url_template.get_secret_value()
+            if settings.tenant.database_url_template is not None
+            else None
+        ),
+    )
     catalog.register(settings.tenant.default_slug)
     app.state.tenant_catalog = catalog
 

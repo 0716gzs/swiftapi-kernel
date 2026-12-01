@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
 
-import uvicorn
+# 项目包名就是本目录名，父目录才是导入根。
+# 不插入这一行时，在项目根目录执行 `python start.py` 会报 No module named '__PROJECT__'
+# （真实踩过：README 让用户这么启动）。
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from __PROJECT__.conf.settings import settings
+import uvicorn  # noqa: E402
+
+from __PROJECT__.conf.settings import settings  # noqa: E402
 
 
 def main() -> None:

@@ -12,7 +12,7 @@ import contextlib
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.admin.maintenance import prune_throttle_once, throttle_prune_loop
@@ -65,17 +65,14 @@ def build_lifespan(
             await asyncio.to_thread(archiver.archive_if_due)
             archive_task = asyncio.create_task(_archive_loop(archiver))
 
+        relay_task = _start_outbox_relay(app, settings)
+
         try:
             yield
         finally:
-            if prune_task is not None:
-                prune_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await prune_task
-            if archive_task is not None:
-                archive_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await archive_task
+            await _cancel(prune_task)
+            await _cancel(archive_task)
+            await _cancel(relay_task)
             # 3) 优雅停机：先摘流量 → 等在飞请求 → 释放资源
             drain_started = time.monotonic()
             app.begin_drain()
@@ -85,6 +82,9 @@ def build_lifespan(
             if not idle:
                 logger.warning("shutdown.forced", active=app.active_requests, timeout_s=timeout)
             health.invalidate()
+            tenant_router = getattr(app.state, "tenant_router", None)
+            if tenant_router is not None:
+                await tenant_router.aclose()
             cache = getattr(app.state, "cache", None)
             if cache is not None:
                 await cache.close()
@@ -104,9 +104,64 @@ def build_lifespan(
     return lifespan
 
 
+def _start_outbox_relay(app: App, settings: Settings) -> asyncio.Task[None] | None:
+    """按配置启动 Outbox 中继；未启用/无总线时返回 None。"""
+    if not settings.messaging.outbox_relay_enabled:
+        return None
+    database = getattr(app.state, "database", None)
+    bus = getattr(app.state, "bus", None)
+    if database is None or bus is None:
+        return None
+    from swiftapi.core.messaging.relay import OutboxRelay
+
+    relay = OutboxRelay(
+        database.session_factory,
+        bus,
+        max_attempts=settings.messaging.outbox_relay_max_attempts,
+        batch_size=settings.messaging.outbox_relay_batch_size,
+        lease_s=settings.messaging.outbox_relay_lease_s,
+    )
+    return asyncio.create_task(
+        _outbox_relay_loop(relay, settings.messaging.outbox_relay_interval_s)
+    )
+
+
+async def _cancel(task: asyncio.Task[None] | None) -> None:
+    if task is None:
+        return
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
 async def _archive_loop(archiver: LogArchiver) -> None:
     """按 `log_archive_interval_days` 周期归档；异常只记日志，不退出循环。"""
     interval = archiver.interval.total_seconds()
     while True:
         await asyncio.sleep(interval)
         await asyncio.to_thread(archiver.archive_if_due)
+
+
+async def _outbox_relay_loop(relay: Any, interval_s: float) -> None:
+    """Outbox → 总线：周期投递，单次失败不影响下一轮。
+
+    多副本安全：PG/MySQL 使用 `SKIP LOCKED` 选批 + 租约 CAS claim，
+    同一行不会被两个副本同时处理；崩溃后最多等一个租约（默认 60s）接手。
+    投递语义仍是**至少一次**（publish 后、标记前崩溃会重投），消费端必须用
+    `mark_processed` 做幂等。
+    """
+    while True:
+        try:
+            result = await relay.run_once()
+            if result.published or result.failed or result.dead:
+                logger.info(
+                    "outbox.relayed",
+                    published=result.published,
+                    failed=result.failed,
+                    dead=result.dead,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # 表还没迁移 / 库暂时不可用：记日志，下一轮再试
+            logger.warning("outbox.relay_error", error=str(exc))
+        await asyncio.sleep(interval_s)

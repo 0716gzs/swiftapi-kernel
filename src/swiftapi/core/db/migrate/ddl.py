@@ -5,7 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from swiftapi.core.db.dialects.base import DialectAdapter
-from swiftapi.core.db.migrate.schema import ColumnSpec, IndexSpec, SchemaSnapshot, TableSpec
+from swiftapi.core.db.migrate.schema import (
+    ColumnSpec,
+    IndexSpec,
+    SchemaSnapshot,
+    TableSpec,
+    type_sql_for,
+)
 
 
 class MigrationUnsupported(RuntimeError):
@@ -33,7 +39,7 @@ def _normalized_default(default: str | None, adapter: DialectAdapter) -> str | N
 
 
 def _column_sql(column: ColumnSpec, adapter: DialectAdapter) -> str:
-    sql = f"{adapter.quote(column.name)} {column.type_sql}"
+    sql = f"{adapter.quote(column.name)} {type_sql_for(column, adapter.dialect_cls())}"
     default = _normalized_default(column.default, adapter)
     if default:
         sql += f" DEFAULT {default}"
@@ -109,10 +115,13 @@ def _column_changes(existing: TableSpec, table: TableSpec, adapter: DialectAdapt
         previous = existing_columns.get(column.name)
         if previous is None:
             statements.append(add_column(table, column, adapter))
-        elif previous.type_sql.lower() != column.type_sql.lower():
+        elif type_sql_for(previous, adapter.dialect_cls()).lower() != type_sql_for(
+            column, adapter.dialect_cls()
+        ).lower():
             raise MigrationUnsupported(
                 f"列类型变更需要手写迁移：{table.key}.{column.name} "
-                f"{previous.type_sql} → {column.type_sql}"
+                f"{type_sql_for(previous, adapter.dialect_cls())} → "
+                f"{type_sql_for(column, adapter.dialect_cls())}"
             )
     for column in existing.columns:
         if column.name not in target_columns:

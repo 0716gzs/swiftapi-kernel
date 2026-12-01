@@ -10,9 +10,9 @@ import random
 import time
 
 import orjson
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from swiftapi.config.settings import Settings
+from swiftapi.core.http.types import ASGIApp, Message, Receive, Scope, Send
 from swiftapi.core.observability.logging import get_logger
 from swiftapi.core.observability.masking import mask_text, mask_value
 

@@ -21,13 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from swiftapi.core.db.types import JSONType, ShortText, TZDateTime, UUIDType
-from swiftapi.core.errors.base import Conflict
+from swiftapi.core.errors.base import Conflict, InvalidArgument
 from swiftapi.core.errors.codes import ErrorCode
 from swiftapi.core.http.responses import JSONResponse, Response
 from swiftapi.db import BaseModel
 
 HEADER = "idempotency-key"
 REPLAY_HEADER = "idempotent-replayed"
+MAX_KEY_LENGTH = 128
 
 
 class IdempotencyKey(BaseModel):
@@ -61,6 +62,11 @@ def hash_payload(payload: PydanticModel | dict[str, Any] | None) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _validate_key(key: str) -> None:
+    if not key or len(key) > MAX_KEY_LENGTH:
+        raise InvalidArgument(f"Idempotency-Key 长度必须在 1~{MAX_KEY_LENGTH} 之间")
+
+
 async def load_replay(
     session: AsyncSession,
     *,
@@ -69,6 +75,7 @@ async def load_replay(
     endpoint: str,
     request_hash: str,
 ) -> IdempotencyKey | None:
+    _validate_key(key)
     record = (
         await session.execute(
             select(IdempotencyKey).where(
@@ -100,6 +107,7 @@ async def remember(
 ) -> None:
     from datetime import UTC, datetime
 
+    _validate_key(key)
     session.add(
         IdempotencyKey(
             tenant_id=tenant_id,

@@ -26,7 +26,11 @@ def test_package_lazy_attributes() -> None:
 
 def test_environment_helpers() -> None:
     dev = Settings(app={"env": "dev"}, docs={"enabled": False})
-    prod = Settings(app={"env": "prod"}, docs={"enabled": False, "require_auth": True})
+    prod = Settings(
+        app={"env": "prod"},
+        docs={"enabled": False, "require_auth": True},
+        database={"allow_sqlite_in_prod": True},
+    )
     assert is_local(dev) and not is_production(dev)
     assert is_production(prod) and not is_local(prod)
     assert env_label(dev) == "swiftapi@dev"

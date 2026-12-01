@@ -16,13 +16,19 @@ from rich.console import Console
 from rich.table import Table
 
 from swiftapi.cli.admin import admin_app
+from swiftapi.cli.appref import discover_app_reference, import_factory
 from swiftapi.cli.audit import audit_app
 from swiftapi.cli.db import db_app
 from swiftapi.cli.logs import logs_app
 from swiftapi.cli.new import new_app
 from swiftapi.cli.openapi import openapi_app
 from swiftapi.cli.scaffold import scaffold_app
-from swiftapi.config.settings import SettingsError, load_settings
+from swiftapi.config.settings import (
+    Settings,
+    SettingsError,
+    discover_settings_module,
+    load_settings,
+)
 from swiftapi.version import __version__
 
 app = typer.Typer(
@@ -48,7 +54,7 @@ if os.getcwd() not in sys.path:
     sys.path.insert(0, os.getcwd())
 
 
-def _load_or_exit(settings_module: str | None = None) -> object:
+def _load_or_exit(settings_module: str | None = None) -> Settings:
     try:
         return load_settings(settings_module)
     except SettingsError as exc:
@@ -72,7 +78,7 @@ def config_show(
 
     settings_obj = _load_or_exit(settings)
     source = active_settings_source()
-    summary = settings_obj.redacted_summary()  # type: ignore[attr-defined]
+    summary = settings_obj.redacted_summary()
 
     if as_json:
         console.print_json(json.dumps({"source": source, "settings": summary}, ensure_ascii=False, default=str))
@@ -99,24 +105,54 @@ def check(
     from swiftapi.core.db.engine import create_database
 
     settings_obj = _load_or_exit(settings)
-    container = build_container(settings_obj, create_database(settings_obj))  # type: ignore[arg-type]
+    database = create_database(settings_obj)
+    container = build_container(settings_obj, database)
 
     table = Table(title="启动自检")
     table.add_column("检查项")
     table.add_column("结果")
 
     table.add_row("配置加载", "[green]OK[/green]")
+    failed = False
     try:
         container.seal()
         table.add_row("依赖图", f"[green]OK[/green]（{len(container.keys)} 个 provider）")
     except Exception as exc:
         table.add_row("依赖图", f"[red]FAIL[/red] {exc}")
-        console.print(table)
-        raise typer.Exit(code=1) from exc
+        failed = True
 
-    table.add_row("数据库方言", settings_obj.database.dialect)  # type: ignore[attr-defined]
-    table.add_row("多租户", "开启" if settings_obj.tenant.enabled else "关闭")  # type: ignore[attr-defined]
+    table.add_row("数据库方言", settings_obj.database.dialect)
+    table.add_row("多租户", "开启" if settings_obj.tenant.enabled else "关闭")
+    try:
+        _check_project_app(settings_obj, table)
+    except Exception as exc:
+        table.add_row("项目应用", f"[red]FAIL[/red] {exc}")
+        failed = True
+
     console.print(table)
+    import asyncio
+
+    asyncio.run(database.aclose())
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _check_project_app(settings_obj: object, table: Table) -> None:
+    """构建项目应用并生成一次 OpenAPI：路由 import 错误在 check 阶段暴露。"""
+    from swiftapi.cli.appref import (
+        KERNEL_APP,
+        call_factory,
+        discover_app_reference,
+        import_factory,
+    )
+
+    reference = discover_app_reference()
+    if reference == KERNEL_APP:
+        table.add_row("项目应用", "[dim]未发现（使用内核默认应用）[/dim]")
+        return
+    app = call_factory(import_factory(reference), settings_obj)
+    paths = app.openapi()["paths"]
+    table.add_row("项目应用", f"[green]OK[/green]（{reference}，{len(paths)} 个路径）")
 
 
 def _port_owner(port: int) -> str:
@@ -144,7 +180,7 @@ def _port_owner(port: int) -> str:
 def _assert_port_free(host: str, port: int) -> None:
     """启动前检查端口：uvicorn 的报错发生在 lifespan 之后，容易误读成"启动又崩了"。"""
     # 用 connect 探测而不是 bind：SO_REUSEADDR 会让 bind 在 macOS 上"假成功"
-    target = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
+    target = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host  # nosec B104 - 仅比较，不绑定
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(0.3)
         occupied = probe.connect_ex((target, port)) == 0
@@ -161,27 +197,33 @@ def _assert_port_free(host: str, port: int) -> None:
 
 @app.command()
 def run(
-    host: str = typer.Option("0.0.0.0", help="监听地址"),
+    host: str = typer.Option("127.0.0.1", help="监听地址（公网部署显式传 0.0.0.0）"),
     port: int = typer.Option(8000, help="监听端口"),
     reload: bool = typer.Option(False, help="开发模式自动重载"),
+    app_ref: str | None = typer.Option(
+        None, "--app", help="应用工厂，如 mall.app:create_app（默认自动发现项目）"
+    ),
 ) -> None:
     """本地启动服务（生产请用 uvicorn/gunicorn 直接托管）。"""
     import uvicorn
 
     _assert_port_free(host, port)
+    reference = discover_app_reference(app_ref)
+    found = discover_settings_module()
+    # reload 会另起子进程：用 app_dir 保证子进程也能导入项目包
+    app_dir = str(found[1].parent) if found is not None else None
 
     if reload:
         uvicorn.run(
-            "swiftapi.app.factory:create_app",
+            reference,
             factory=True,
             host=host,
             port=port,
             reload=True,
+            app_dir=app_dir,
         )
     else:
-        from swiftapi.app.factory import create_app
-
-        uvicorn.run(create_app(), host=host, port=port)
+        uvicorn.run(import_factory(reference)(), host=host, port=port)
 
 
 def main() -> None:  # pragma: no cover - 进程入口

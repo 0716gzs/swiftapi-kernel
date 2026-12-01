@@ -17,7 +17,7 @@ from swiftapi.config.settings import Settings
 from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.db.engine import Database, create_database
 from swiftapi.core.db.unit_of_work import UnitOfWork
-from swiftapi.core.errors.base import AppError, TenantRequired
+from swiftapi.core.errors.base import AppError, TenantRequired, VersionConflict
 from swiftapi.core.http import Depends
 from swiftapi.db import (
     BaseModel,
@@ -26,6 +26,7 @@ from swiftapi.db import (
     TenantScopedModel,
     TimestampMixin,
     UUIDType,
+    VersionMixin,
 )
 
 TENANT_A = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -41,6 +42,13 @@ class Widget(TenantScopedModel, TimestampMixin, SoftDeleteMixin):
 
 class WidgetCRUD(CRUDBase[Widget]):
     pass
+
+
+class Counter(TenantScopedModel, TimestampMixin, VersionMixin):
+    __tablename__ = "counter"
+
+    id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    value: Mapped[int] = mapped_column(default=0)
 
 
 @pytest.fixture()
@@ -184,3 +192,25 @@ async def test_end_to_end_route_with_uow(settings: Settings, database: Database)
 
     assert response.status_code == 200
     assert response.json() == {"total": 0, "names": []}
+
+
+async def test_update_uses_optimistic_lock(database: Database) -> None:
+    """两个会话读到同一 version，后写的必须 409，而不是静默覆盖。"""
+    crud = CRUDBase(Counter)
+    async with database.session_factory() as seed:
+        row = await crud.create(seed, {"value": 1}, tenant_id=TENANT_A)
+        await seed.commit()
+        counter_id = row.id
+
+    async with database.session_factory() as first, database.session_factory() as second:
+        left = await crud.get(first, counter_id, tenant_id=TENANT_A)
+        right = await crud.get(second, counter_id, tenant_id=TENANT_A)
+        assert left is not None and right is not None
+
+        updated = await crud.update(first, left, {"value": 2})
+        await first.commit()
+        assert updated.version == 2
+
+        with pytest.raises(VersionConflict):
+            await crud.update(second, right, {"value": 3})
+        await second.rollback()

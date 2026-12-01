@@ -14,6 +14,14 @@ settings = {
         "max_request_body_bytes": 6 * 1024 * 1024,  # 必须 >= uploads.max_bytes
     },
     "database": {"url": "sqlite+aiosqlite:///./__PROJECT__.db"},
+    # Outbox 中继：业务事件写进 outbox 表后，由 lifespan 周期投递到总线。
+    # 单实例开发用进程内总线即可；多副本生产换 redis_streams/rabbitmq。
+    "messaging": {
+        "enabled": False,
+        "backend": "inprocess",
+        "outbox_relay_enabled": False,
+        "outbox_relay_interval_s": 1.0,
+    },
     "tenant": {"enabled": False},
     "docs": {"enabled": True, "title": "__PROJECT__ API"},
     "security": {

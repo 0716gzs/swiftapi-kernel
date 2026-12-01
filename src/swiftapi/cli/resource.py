@@ -8,6 +8,7 @@ service/测试，第一小时体验断在"骨架能跑但业务是空"这一步�
 from __future__ import annotations
 
 import re
+import shutil
 import string
 import subprocess
 import sys
@@ -54,7 +55,7 @@ from swiftapi.db import (
 
 class ${model}(TenantScopedModel, TimestampMixin, SoftDeleteMixin, VersionMixin):
     __tablename__ = "${table}"
-    __module_schema__ = "${project}"
+    __module_schema__ = "${schema}"
 
     id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(ShortText(120), index=True)
@@ -108,8 +109,8 @@ from swiftapi.core.db.unit_of_work import UnitOfWork
 from swiftapi.core.errors.base import NotFound
 from swiftapi.core.messaging.outbox import emit
 from swiftapi.db import CRUDBase
-from ${project}.resources.${name}.model import ${model}
-from ${project}.resources.${name}.schemas import ${model}Create, ${model}Update
+from ${model_module} import ${model}
+from ${schema_module} import ${model}Create, ${model}Update
 
 CREATED = "${project}.${name}.created"
 UPDATED = "${project}.${name}.updated"
@@ -192,8 +193,8 @@ from swiftapi.core.http.pagination import Page, to_page
 from swiftapi.core.security.principal import Principal, require_permission
 from swiftapi.core.tenant.context import current_tenant_id
 from swiftapi.db import UnitOfWork
-from ${project}.resources.${name}.schemas import ${model}Create, ${model}Out, ${model}Update
-from ${project}.resources.${name}.service import ${model}Service
+from ${schema_module} import ${model}Create, ${model}Out, ${model}Update
+from ${service_module} import ${model}Service
 
 router = Router(prefix="/${prefix}", tags=("${prefix}",))
 ENDPOINT = "POST /${prefix}"
@@ -309,7 +310,7 @@ async def delete_row(
 
 TEST = '''"""$title 接口测试（由 swiftapi new resource 生成，可直接运行）。
 
-    pytest $project/resources/$name/test_api.py -q
+    pytest $test_path -q
 """
 
 from __future__ import annotations
@@ -328,11 +329,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from swiftapi.config.settings import Settings  # noqa: E402
 from swiftapi.core.db.engine import create_database  # noqa: E402
+from swiftapi.core.security.principal import register_role  # noqa: E402
 from swiftapi.db import BaseModel  # noqa: E402
 from $project.app import create_app  # noqa: E402
 
 SECRET = "$project-dev-secret-please-rotate-32"
-BASE = "/api/v1/$prefix"
+BASE = "$base_path"
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -364,6 +366,7 @@ def _token(role: str = "agent", tenant: str = "acme") -> str:
 
 async def _prepare(tmp_path: Path):
     """一个测试内共享一个库（不要每次请求都重建，否则数据不落库）。"""
+    register_role("agent", frozenset({"$project:read", "$project:write"}))
     settings = _settings(tmp_path)
     database = create_database(settings)
     async with database.engine.begin() as connection:
@@ -470,12 +473,134 @@ FILES = {
 }
 
 
+def _base_context(project: str, name: str, url_prefix: str) -> dict[str, str]:
+    return {
+        "title": name.replace("_", " "),
+        "model": _camel(name),
+        "name": name,
+        "project": project,
+        "prefix": url_prefix,
+    }
+
+
+def _app_layout(
+    project_dir: Path,
+    project: str,
+    name: str,
+    app: str,
+    app_dir: str,
+    url_prefix: str,
+) -> tuple[dict[str, Path], dict[str, str], str, Path]:
+    app_root = project_dir / app_dir / app
+    if not app_root.is_dir():
+        raise FileNotFoundError(str(app_root))
+    import_path = f"{project}.{app_dir}.{app}"
+    targets = {
+        "model.py": app_root / "model" / f"{name}.py",
+        "schemas.py": app_root / "schema" / f"{name}.py",
+        "service.py": app_root / "service" / f"{name}.py",
+        "router.py": app_root / "api" / f"{name}.py",
+        "test_api.py": app_root / f"test_{name}.py",
+    }
+    context = {
+        **_base_context(project, name, url_prefix),
+        "table": f"{app}_{name}",
+        "schema": app,
+        "model_module": f"{import_path}.model.{name}",
+        "schema_module": f"{import_path}.schema.{name}",
+        "service_module": f"{import_path}.service.{name}",
+        "base_path": f"/api/v1/{app}/{url_prefix}",
+        "test_path": f"{app_dir}/{app}/test_{name}.py",
+    }
+    return targets, context, import_path, app_root
+
+
+def _flat_layout(
+    project_dir: Path,
+    project: str,
+    name: str,
+    url_prefix: str,
+) -> tuple[dict[str, Path], dict[str, str], str, Path]:
+    package_dir = project_dir / "resources" / name
+    if package_dir.exists():
+        raise FileExistsError(str(package_dir))
+    import_path = f"{project}.resources.{name}"
+    targets = {filename: package_dir / filename for filename in FILES}
+    context = {
+        **_base_context(project, name, url_prefix),
+        "table": name,
+        "schema": project,
+        "model_module": f"{import_path}.model",
+        "schema_module": f"{import_path}.schemas",
+        "service_module": f"{import_path}.service",
+        "base_path": f"/api/v1/{url_prefix}",
+        "test_path": f"resources/{name}/test_api.py",
+    }
+    return targets, context, import_path, package_dir
+
+
+def _register_app_model(
+    project_dir: Path, import_path: str, name: str, model: str
+) -> None:
+    """Django 布局：模型必须被 models.py 导入，迁移才看得到。"""
+    models_file = project_dir / "models.py"
+    import_line = f"from {import_path}.model.{name} import {model}"
+    if not models_file.is_file():
+        console.print("[yellow]提示：项目没有 models.py，请自行登记到迁移入口[/yellow]")
+        return
+    text = models_file.read_text(encoding="utf-8")
+    if import_line in text:
+        return
+    models_file.write_text(
+        text.rstrip("\n") + f"\n{import_line}  # noqa: F401\n",
+        encoding="utf-8",
+    )
+
+
+def _resolve_layout(
+    project_dir: Path,
+    project: str,
+    name: str,
+    app: str | None,
+    app_dir: str,
+    url_prefix: str,
+) -> tuple[dict[str, Path], dict[str, str], str, Path] | None:
+    try:
+        if app is not None:
+            return _app_layout(project_dir, project, name, app, app_dir, url_prefix)
+        return _flat_layout(project_dir, project, name, url_prefix)
+    except FileNotFoundError as exc:
+        console.print(f"[red]找不到应用目录: {exc}[/red]")
+        console.print(f"  先用 swift-api startapp {app} 生成应用")
+        return None
+    except FileExistsError as exc:
+        console.print(f"[red]资源已存在: {exc}[/red]")
+        return None
+
+
+def _write_targets(
+    targets: dict[str, Path], context: dict[str, str], *, idempotency: bool
+) -> None:
+    for filename, template in FILES.items():
+        target = targets.get(filename)
+        if target is None:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = string.Template(template).substitute(**context)
+        content = _render_variant(content, idempotency=idempotency)
+        target.write_text(content, encoding="utf-8")
+
+
 @resource_app.command("resource")
 def create_resource(
     name: str = typer.Argument(..., help="资源名（蛇形单数，如 order）"),
     project: str = typer.Option(..., "--project", help="项目包名"),
     path: Path = typer.Option(Path("."), "--path", "-p", help="项目所在父目录"),
     prefix: str = typer.Option("", "--prefix", help="URL 前缀，默认 <name>s"),
+    app: str | None = typer.Option(
+        None, "--app", help="生成到 Django 风格的 <app-dir>/<app>/ 分层目录"
+    ),
+    app_dir: str = typer.Option("apps", "--app-dir", help="应用目录（配合 --app）"),
     dry_run: bool = typer.Option(False, "--dry-run", help="只打印文件名"),
     idempotency: bool = typer.Option(
         True, "--idempotency/--no-idempotency", help="POST 是否支持 Idempotency-Key"
@@ -487,42 +612,46 @@ def create_resource(
         console.print(f"[red]找不到项目目录: {project_dir}[/red]")
         raise typer.Exit(code=1)
 
-    package_dir = project_dir / "resources" / name
-    if package_dir.exists():
-        console.print(f"[red]资源已存在: {package_dir}[/red]")
+    layout = _resolve_layout(
+        project_dir, project, name, app, app_dir, prefix or f"{name}s"
+    )
+    if layout is None:
+        raise typer.Exit(code=1)
+    targets, context, import_path, compile_root = layout
+
+    existing = [target for target in targets.values() if target.exists()]
+    if existing:
+        console.print("[red]目标文件已存在：[/red]")
+        for target in existing:
+            console.print(f"  - {target}")
         raise typer.Exit(code=1)
 
-    context = {
-        "title": name.replace("_", " "),
-        "model": _camel(name),
-        "name": name,
-        "table": name,
-        "project": project,
-        "prefix": prefix or f"{name}s",
-    }
-
     if dry_run:
-        console.print("\n".join(f"resources/{name}/{filename}" for filename in FILES))
+        for target in targets.values():
+            console.print(target.relative_to(project_dir))
         return
 
-    package_dir.mkdir(parents=True)
-    for filename, template in FILES.items():
-        content = string.Template(template).substitute(**context)
-        content = _render_variant(content, idempotency=idempotency)
-        (package_dir / filename).write_text(content, encoding="utf-8")
+    _write_targets(targets, context, idempotency=idempotency)
+
+    if app is not None:
+        _register_app_model(project_dir, import_path, name, context["model"])
 
     check = subprocess.run(
-        [sys.executable, "-m", "compileall", "-q", str(package_dir)],
+        [sys.executable, "-m", "compileall", "-q", str(compile_root)],
         capture_output=True,
         text=True,
     )
     if check.returncode != 0:
         console.print(f"[red]生成物编译失败：{check.stderr}[/red]")
         raise typer.Exit(code=1)
+    for cache in compile_root.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
 
-    console.print(f"[green]已生成[/green] {package_dir}（{len(FILES)} 个文件）")
+    console.print(f"[green]已生成[/green] {len(targets)} 个文件")
+    for target in targets.values():
+        console.print(f"  - {target.relative_to(project_dir)}")
     console.print(
         f"下一步：\n"
         f"  1) 迁移：swiftapi db revision --models {project}.models -m 'add {name}'\n"
-        f"  2) 测试：pytest {project}/resources/{name}/test_api.py -q"
+        f"  2) 测试：pytest {context['test_path']} -q"
     )

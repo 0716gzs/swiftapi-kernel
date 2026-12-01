@@ -12,7 +12,7 @@ from pydantic import BaseModel as PydanticModel
 class AdminModel:
     slug: str
     model: type[Any]
-    form_schema: type[PydanticModel]
+    form_schema: type[PydanticModel] | None
     list_fields: tuple[str, ...] = ()  # 空 = 展示模型的全部列
     search_field: str | None = None
     can_edit: bool = True

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import textwrap
 
 
 def _run(args: list[str], cwd=None, env=None) -> subprocess.CompletedProcess[str]:
@@ -48,6 +50,8 @@ def test_startproject_creates_django_layout(tmp_path) -> None:
     ):
         assert (root / expected).exists(), expected
 
+    assert (root / "script" / "start.sh").stat().st_mode & 0o111, "start.sh 必须可执行"
+
     settings_text = (root / "conf" / "settings.py").read_text()
     assert '__PROJECT__' not in settings_text
     assert '"name": "demo"' in settings_text
@@ -59,6 +63,54 @@ def test_startproject_creates_django_layout(tmp_path) -> None:
     )
     assert probe.returncode == 0, probe.stderr
     assert "['/version']" in probe.stdout
+
+
+def test_app_reference_prefers_project(tmp_path, monkeypatch) -> None:
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    monkeypatch.chdir(tmp_path / "demo")
+    from swiftapi.cli.appref import discover_app_reference
+
+    try:
+        assert discover_app_reference() == "demo.app:create_app"
+        assert discover_app_reference("custom.factory:make") == "custom.factory:make"
+    finally:
+        # 进程内 import 会缓存 demo 包，污染后续用同名包的其他测试
+        for name in [key for key in sys.modules if key == "demo" or key.startswith("demo.")]:
+            del sys.modules[name]
+
+
+def test_openapi_export_uses_project_app(tmp_path) -> None:
+    """导出契约必须是项目应用（含业务路由），不是内核默认应用。"""
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    assert _run(["startapp", "orders"], cwd=tmp_path / "demo").returncode == 0
+    out = tmp_path / "spec.json"
+    result = _run(["openapi", "spec", "--out", str(out)], cwd=tmp_path / "demo")
+    assert result.returncode == 0, result.stdout + result.stderr
+    paths = json.loads(out.read_text(encoding="utf-8"))["paths"]
+    assert "/api/v1/orders/ping" in paths
+    assert "/version" in paths
+
+
+def test_cli_explicit_settings_from_project_root(tmp_path) -> None:
+    """`-s demo.conf.settings` 在项目根目录必须可用（脚手架 README 的写法）。"""
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    result = _run(["config", "show", "-s", "demo.conf.settings"], cwd=tmp_path / "demo")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "demo" in result.stdout
+
+
+def test_start_script_runs_from_project_root(tmp_path) -> None:
+    """README 让用户 `cd 项目 && python start.py`，必须能导入项目包。"""
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    probe = subprocess.run(
+        [sys.executable, "start.py", "--help"],
+        cwd=tmp_path / "demo",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert "--reload" in probe.stdout
 
 
 def test_startapp_registers_route_automatically(tmp_path) -> None:
@@ -130,3 +182,62 @@ def test_live_server_serves_app_ping(tmp_path) -> None:
     probe = _probe(tmp_path, code)
     assert probe.returncode == 0, probe.stderr
     assert "200" in probe.stdout and "orders" in probe.stdout
+
+
+def test_models_entrypoint_feeds_migration(tmp_path) -> None:
+    """startproject 的 models.py 是迁移入口：导入模型才能建表。"""
+    project = tmp_path / "demo"
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    assert _run(["startapp", "orders"], cwd=project).returncode == 0
+
+    (project / "apps" / "orders" / "model" / "order.py").write_text(
+        textwrap.dedent(
+            """
+            import uuid
+            from uuid import UUID
+
+            from sqlalchemy.orm import Mapped, mapped_column
+
+            from swiftapi.db import BaseModel, ShortText, UUIDType
+
+
+            class Order(BaseModel):
+                __tablename__ = "order_demo"
+                __module_schema__ = "orders"
+
+                id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+                code: Mapped[str] = mapped_column(ShortText(16))
+            """
+        ),
+        encoding="utf-8",
+    )
+    with (project / "models.py").open("a", encoding="utf-8") as handle:
+        handle.write("\nfrom demo.apps.orders.model.order import Order  # noqa: F401\n")
+
+    result = _run(
+        ["db", "revision", "--models", "demo.models", "-m", "init", "--dir", "migrations"],
+        cwd=project,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    migrations = list((project / "migrations").glob("*.py"))
+    assert migrations
+    assert "order_demo" in migrations[0].read_text(encoding="utf-8")
+
+
+def test_check_builds_project_routes_and_reports_import_failure(tmp_path) -> None:
+    project = tmp_path / "demo"
+    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
+    assert _run(["startapp", "orders"], cwd=project).returncode == 0
+
+    ok = _run(["check"], cwd=project)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "demo.app:create_app" in ok.stdout
+    assert "个路径" in ok.stdout
+
+    (project / "apps" / "orders" / "api" / "broken.py").write_text(
+        'raise RuntimeError("router 导入失败")\n', encoding="utf-8"
+    )
+    broken = _run(["check"], cwd=project)
+    assert broken.returncode == 1
+    assert "项目应用" in broken.stdout
+    assert "FAIL" in broken.stdout
