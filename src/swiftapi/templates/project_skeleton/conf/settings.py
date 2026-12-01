@@ -15,12 +15,17 @@ settings = {
     },
     "database": {"url": "sqlite+aiosqlite:///./__PROJECT__.db"},
     "tenant": {"enabled": False},
-    "admin": {"enabled": True},
     "docs": {"enabled": True, "title": "__PROJECT__ API"},
     "security": {
         "jwt_algorithm": "HS256",
         "jwt_private_key": "__PROJECT__-dev-secret-please-rotate-32",
         "allow_insecure": True,  # 生产必须 RS256
+    },
+    "admin": {
+        "enabled": True,
+        "throttle_prune_enabled": True,      # 进程内定时清理登录节流表
+        "throttle_prune_interval_s": 21600,  # 6 小时
+        "throttle_retention_s": 86400,       # 保留 1 天
     },
     "uploads": {
         "enabled": True,

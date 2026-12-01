@@ -15,6 +15,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
 
 from swiftapi.config.settings import Settings
+from swiftapi.core.admin.maintenance import prune_throttle_once, throttle_prune_loop
 from swiftapi.core.container import Container, RequestScope
 from swiftapi.core.db.health import HealthRegistry
 from swiftapi.core.observability.archive import LogArchiver
@@ -49,6 +50,14 @@ def build_lifespan(
             env=settings.app.env.value,
             config=settings.redacted_summary(),
         )
+        prune_task: asyncio.Task[None] | None = None
+        if settings.admin.enabled and settings.admin.throttle_prune_enabled:
+            database = getattr(app.state, "database", None)
+            if database is not None:
+                # 启动补一次（上次停机错过的清理），之后按周期跑
+                await prune_throttle_once(database, settings)
+                prune_task = asyncio.create_task(throttle_prune_loop(database, settings))
+
         archive_task: asyncio.Task[None] | None = None
         if settings.observability.log_archive_enabled:
             archiver = LogArchiver(settings)
@@ -59,6 +68,10 @@ def build_lifespan(
         try:
             yield
         finally:
+            if prune_task is not None:
+                prune_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await prune_task
             if archive_task is not None:
                 archive_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

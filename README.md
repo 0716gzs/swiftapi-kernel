@@ -488,7 +488,8 @@ swiftapi admin list-users -s myproject.settings
 审计表 `seq` 有唯一索引，并发写入撞号会 savepoint 重试。
 失败页会显示"本网络近期失败 N 次，再失败 M 次将临时受限"（**IP 维度**，不泄露账号是否存在）。
 
-节流表用 CLI 清理（建议 cron 每天一次）：
+节流表**默认由进程内定时任务清理**（`throttle_prune_enabled`，每 6 小时一次；启动时补一次）。
+不想用内置调度也可以改用 CLI + cron：
 
 ```bash
 swiftapi admin prune-throttle --older-than-hours 24 --dry-run   # 先看数量

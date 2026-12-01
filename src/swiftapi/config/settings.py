@@ -298,6 +298,10 @@ class AdminSettings(ConfigGroup):
     login_ip_max_attempts: int = Field(default=20, ge=1, le=10_000)
     login_ip_window_s: int = Field(default=300, ge=1, le=86_400)
     login_ip_block_s: int = Field(default=900, ge=0, le=86_400)
+    # 内置定时清理登录节流表（部署时不用再配 cron）
+    throttle_prune_enabled: bool = True
+    throttle_prune_interval_s: int = Field(default=21_600, ge=60, le=604_800)
+    throttle_retention_s: int = Field(default=86_400, ge=3_600, le=2_592_000)
     require_mfa: bool = False
 
 
