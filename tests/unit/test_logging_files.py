@@ -29,6 +29,8 @@ class _Thing(TenantScopedModel, SoftDeleteMixin):
 def log_settings(tmp_path: Path) -> Settings:
     return Settings(
         app={"env": "test"},
+        # 必须隔离数据库：否则回落到默认 ./dev.db，测试里的 drop_all 会清空仓库根目录的本地库
+        database={"url": f"sqlite+aiosqlite:///{tmp_path}/logging.db"},
         observability={
             "log_level": "DEBUG",
             "log_format": "json",

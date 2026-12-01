@@ -1,84 +1,103 @@
 # 发布流程
 
-PyPI 包名：`swiftapi`。发布只能通过 GitHub Actions 的 **Trusted Publishing**（OIDC），
-不保存长期 PyPI Token。
+PyPI 包名：`swiftapi`。**发布全自动化**：改完代码 → 改版本号 → push 到 `main`，
+GitHub Actions 自动判定、打包、上传 PyPI、打 tag、建 Release。
 
-## 1. 版本号
-
-三处必须一致：
-
-- `pyproject.toml` 的 `version`
-- `src/swiftapi/version.py` 的 `__version__`
-- `CHANGELOG.md` 增加对应小节
+## 0. 一句话流程
 
 ```bash
-grep -n "version" pyproject.toml | head -2
-grep -n "__version__" src/swiftapi/version.py
+# 1) 改代码
+git add -A && git commit -m "feat: xxx"
+
+# 2) 只改这一处版本号（0.1.0 → 0.1.1）
+#    文件：src/swiftapi/version.py 的 __version__
+
+# 3) push 到 main —— 剩下全自动
+git push origin main
 ```
 
-## 2. 发布前门禁
+`.github/workflows/publish.yml` 会在 push 到 `main` 且 `src/swiftapi/version.py` 变化时启动：
+
+1. **detect version**：从 `version.py` 读版本号；若 PyPI 上已存在该版本，或版本号与上一提交相同 → 跳过（不会报红）；
+2. **quality gate**：`ruff` + `tests/unit` 全绿才继续；
+3. **build**：`uv build` + `twine check`，并校验 wheel 版本号与 `__version__` 一致；
+4. **publish**：用仓库 Secret `PYPI_API_TOKEN` 上传到 PyPI（`skip-existing` 兜底）；
+5. **tag & release**：打 `vX.Y.Z` tag，附 wheel/sdist 建 GitHub Release。
+
+## 1. 版本号：单一来源
+
+版本号**只有一处**：`src/swiftapi/version.py`
+
+```python
+__version__ = "0.1.1"
+```
+
+`pyproject.toml` 用 `dynamic = ["version"]` + `[tool.hatch.version]` 从它读取，
+因此打包版本、`swiftapi version`、`/version`、Prometheus 指标**永远一致**，不会出现两处不同步。
+
+另外记得在 `CHANGELOG.md` 增加对应小节（给人看，不参与构建）。
+
+## 2. 一次性配置（GitHub Secrets）
+
+token 存放在本地 `.account.txt`（已被 `.gitignore` 忽略，不会进仓库）：
+
+```bash
+gh secret set PYPI_API_TOKEN --repo 0716gzs/SwiftAPI \
+  --body "$(sed -n 's/^token = //p' .account.txt)"
+```
+
+等价的手动路径：仓库 **Settings → Secrets and variables → Actions → New repository secret**，
+名字 `PYPI_API_TOKEN`，值填 token。
+
+> workflow 里用了 `environment: pypi`。GitHub 会在首次运行时自动创建该环境；
+> 若想加人工审批，在 **Settings → Environments → pypi** 配置 required reviewers。
+
+## 3. 发布前门禁（可选，本地先跑）
 
 ```bash
 make check      # ruff + mypy + import-linter + 全量测试（含 services/mall）
-make audit      # bandit + pip-audit
 make cov        # 覆盖率 ≥ 85%
+uv build && uvx twine check dist/*
 ```
 
-本地构建与元数据校验：
+CI 的 `ci.yml` 在每个 push/PR 上已经跑全矩阵（Ubuntu/macOS/Windows × 3.12、PG/MySQL/Redis/RabbitMQ），
+`publish.yml` 里的 gate 只是**发布前的最后一道**（ruff + 单元测试），避免带病发包。
+
+## 4. 手动触发 / 重跑
+
+GitHub → Actions → **publish** → *Run workflow*：
+
+- 默认：仍会做「版本号是否已发布」校验；
+- 勾选 `force`：忽略「版本号未变化」判断，强制尝试发布（**同版本 PyPI 仍会拒绝**，这是 PyPI 侧规则，无法绕过）。
+
+本地兜底上传（CI 故障时）：
 
 ```bash
 uv build
-twine check dist/*
+TWINE_USERNAME=__token__ \
+TWINE_PASSWORD="$(sed -n 's/^token = //p' .account.txt)" \
+  uvx twine upload dist/*
 ```
-
-产物必须是：
-
-- wheel ≈ 259 KB，包含 `py.typed`、`templates/`、`LICENSE`；
-- sdist ≈ 300 KB，含 `src/ tests/ examples/ services/mall` 与根目录文档；
-- 不含 `.venv`、`.db`、日志、缓存。
-
-## 3. PyPI Trusted Publisher 配置（首次）
-
-在 <https://pypi.org/manage/account/publishing/> 添加：
-
-| 字段 | 值 |
-|---|---|
-| PyPI Project Name | `swiftapi` |
-| Owner | `0716gzs` |
-| Repository name | `SwiftAPI` |
-| Workflow name | `release.yml` |
-| Environment name | `pypi` |
-
-同时在 GitHub 仓库 Settings → Environments 创建 `pypi` 环境（可加 required reviewers）。
-
-## 4. 发版
-
-```bash
-git tag -a v0.1.0 -m "swiftapi 0.1.0"
-git push origin v0.1.0
-```
-
-`release.yml` 会：
-
-1. `uv build` + `twine check`；
-2. 生成 `SHA256SUMS` 并上传 artifact；
-3. 通过 OIDC 发布到 PyPI（`pypa/gh-action-pypi-publish`）；
-4. 在 GitHub Release 附上 wheel/sdist 与校验和。
 
 ## 5. 发布后验证
 
 ```bash
-python -m venv /tmp/verify && /tmp/verify/bin/pip install "swiftapi==0.1.0"
+python -m venv /tmp/verify
+/tmp/verify/bin/pip install "swiftapi==0.1.0"
 /tmp/verify/bin/swiftapi version
+
 cd /tmp && /tmp/verify/bin/swiftapi new project demo --path .
-cd demo && /tmp/verify/bin/swiftapi check && /tmp/verify/bin/swiftapi db upgrade --dir migrations
+cd demo && /tmp/verify/bin/swiftapi check
+/tmp/verify/bin/swiftapi db revision --models demo.models -m init --dir migrations
+/tmp/verify/bin/swiftapi db upgrade --dir migrations
+/tmp/verify/bin/swiftapi run --port 8099   # 另开终端 curl localhost:8099/livez
 ```
 
 ## 6. 回滚
 
 - 发现严重问题时，在 PyPI 执行 **Yank**（不要删版本）；
-- 在 CHANGELOG 标记 `yanked` 原因；
-- 发修复版本时递增 patch 号，不复用已上传的版本号。
+- 在 `CHANGELOG.md` 标记 `yanked` 原因；
+- 发修复版本时递增 patch 号，**不复用**已上传过的版本号（PyPI 永久保留）。
 
 ## 7. 版本策略
 

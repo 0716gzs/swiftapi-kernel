@@ -4,7 +4,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户。
 
-> 完整设计见 [架构设计文档](https://github.com/0716gzs/SwiftAPI/blob/main/docs/后端架构设计/架构设计文档.md)（33 章）。
+> 完整设计见《架构设计文档》（33 章，随源码在本地 `docs/` 维护，不随公开仓库分发）。
 
 ---
 
@@ -21,6 +21,218 @@
 **能直接跑的不只是内核**：`services/mall` 是一个完整业务服务（商品 + 订单：服务端计价、
 库存防超卖、状态机、HTTP 幂等、Outbox 自动中继、后台、迁移、12 个测试），
 `examples/helpdesk` 是最小五层示例。
+
+---
+
+## 从 0 到 1：初次上手规范
+
+> 本节是**唯一权威上手路径**：安装 → 命令创建项目 → 建库 → 自检 → 启动 → 加第一个业务接口。
+> 下面每条命令都在 macOS / Python 3.12 上实测过，输出即真实输出（版本号会随发布变化）。
+> 环境要求：**Python ≥ 3.12**（3.13 已验证）。
+
+### 第 0 步：检查环境
+
+```bash
+python -V      # 必须 3.12 或更高
+pip -V         # 或使用 uv
+```
+
+### 第 1 步：安装内核
+
+```bash
+pip install swiftapi          # 或：uv pip install swiftapi
+swiftapi version              # → swiftapi 0.1.0
+```
+
+默认依赖已包含 **SQLite 驱动 + uvicorn + httpx**，装完即可跑通全流程。按需加后端（不改代码，只改配置）：
+
+```bash
+pip install "swiftapi[postgres]"   # asyncpg
+pip install "swiftapi[mysql]"      # asyncmy
+pip install "swiftapi[cache]"      # redis
+pip install "swiftapi[rabbitmq]"   # aio-pika
+```
+
+### 第 2 步：用命令创建项目
+
+```bash
+mkdir myservice && cd myservice
+swiftapi new project myservice --path .
+```
+
+真实输出：
+
+```
+已生成 myservice（10 个 Python 文件）
+下一步：cd myservice && swiftapi db revision --models myservice.models -m init --dir migrations && swiftapi db upgrade --dir migrations
+启动：cd myservice && swiftapi run --port 8000
+```
+
+生成的结构（`myservice/myservice/` 就是你自己的项目包）：
+
+| 文件 | 作用 | 你要不要动 |
+|---|---|---|
+| `settings.py` | **唯一需要改的配置** | ✅ 必改 |
+| `app.py` | 装配入口 `create_app()`：注册模型 / 路由 / 消费者 / 角色 | 加模块时动 |
+| `models.py` | ORM 模型（`BaseModel` / `TenantScopedModel` 双基类） | 写业务时动 |
+| `schemas.py` | 请求/响应契约（`StrictModel`） | 写业务时动 |
+| `service.py` | 用例层，**事务边界在这里** | 写业务时动 |
+| `api.py` | 路由（把 service 暴露成 HTTP） | 写业务时动 |
+| `endpoints/` | 自包含端点包，放进来自动装配 | 小功能用 |
+| `events.py` | 事件消费者（Outbox / MQ） | 需要时动 |
+| `resources/` | 资源五件套，由生成器填充 | 用生成器 |
+| `README.md` | 本项目说明 | 可改 |
+
+### 第 3 步：改配置（`myservice/settings.py`）
+
+```python
+settings = {
+    "app": {"name": "myservice", "env": "dev"},
+    "database": {"url": "sqlite+aiosqlite:///./myservice.db"},   # 换 PG/MySQL 只改这一行
+    "tenant": {"enabled": True, "resolver": ["jwt", "header"], "default_slug": "acme"},
+    "security": {
+        "jwt_algorithm": "HS256",
+        "jwt_private_key": "myservice-dev-secret-please-rotate-32",
+        "allow_insecure": True,          # 仅开发；prod 强制 RS256
+    },
+    "admin": {"enabled": True},
+    "docs": {"enabled": True, "title": "myservice API"},
+    "observability": {"log_level": "INFO", "log_format": "console"},
+}
+```
+
+| 配置项 | 说明 |
+|---|---|
+| `app.env` | `dev` / `test` / `prod`；`prod` 会开启严格校验（禁 SQLite、禁 HS256、要求密钥长度） |
+| `database.url` | 方言由 URL scheme 决定：`sqlite+aiosqlite:///`、`postgresql+asyncpg://`、`mysql+asyncmy://` |
+| `tenant.enabled` | 多租户开关；`resolver` 决定从 JWT 还是 Header 取租户 |
+| `docs.enabled` | 是否挂载 `/docs` 文档页与管理后台 |
+
+确认配置到底读到了什么（密钥只显示指纹）：
+
+```bash
+swiftapi config show
+```
+
+### 第 4 步：生成迁移并建表
+
+```bash
+cd myservice
+swiftapi db revision --models myservice.models -m init --dir migrations
+swiftapi db upgrade --dir migrations
+swiftapi db history
+```
+
+真实输出（首行为配置来源，排障第一眼就看它）：
+
+```
+配置: myservice.settings（自动发现） → sqlite /abs/path/myservice/myservice.db
+已生成 migrations/20261201070715_6f3cb3.py（10 张表）
+...
+[OK] CREATE INDEX "ix_ticket_audit_created_at" ON "ticket_audit" ("created_at")
+已执行 32 条语句
+```
+
+想先看 SQL 不执行：`swiftapi db upgrade --dir migrations --dry-run`。
+
+### 第 5 步：启动自检（不连任何外部服务）
+
+```bash
+swiftapi check
+```
+
+```
+             启动自检
+┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ 检查项     ┃ 结果                                ┃
+┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ 配置加载   │ OK                                  │
+│ 依赖图     │ OK（4 个 provider）                 │
+│ 数据库方言 │ sqlite                              │
+│ 多租户     │ 开启                                │
+│ 项目应用   │ OK（myservice.app:create_app，5 个路径）│
+└────────────┴─────────────────────────────────────┘
+```
+
+这一步会真正 import 你的项目并生成一次 OpenAPI——**路由写错、依赖循环、配置缺项都会在这里先炸**，而不是等启动后 500。
+
+### 第 6 步：启动服务并验证
+
+```bash
+swiftapi run --reload --port 8000
+```
+
+| 地址 | 期望 |
+|---|---|
+| `http://127.0.0.1:8000/livez` | `{"status":"ok"}` |
+| `http://127.0.0.1:8000/readyz` | 各依赖健康状态 |
+| `http://127.0.0.1:8000/version` | 名称 / 版本 / 环境 |
+| `http://127.0.0.1:8000/docs` | 文档页（`docs.enabled=true`） |
+| `http://127.0.0.1:8000/metrics` | Prometheus 指标 |
+| `http://127.0.0.1:8000/openapi.json` | OpenAPI 3.1 契约 |
+
+```bash
+curl -s localhost:8000/livez      # {"status":"ok"}
+curl -s localhost:8000/readyz     # {"status":"ok","version":"0.1.0","checks":[...]}
+curl -s localhost:8000/version    # {"name":"myservice","version":"0.1.0","env":"dev"}
+```
+
+启动日志里会有一条 `app.started`，其 `config` 字段是**脱敏后的生效配置摘要**（方言、池大小、缓存后端、租户策略、JWT 指纹）。
+
+### 第 7 步：加第一个业务能力（用生成器，不手写样板）
+
+⚠️ 生成器按 `--project <包名>` 找你当前目录下的项目包，**要在项目的父目录执行**；
+而 `check` / `run` / `db` 要在**项目根目录执行**（CLI 以当前工作目录为项目根）。
+
+```bash
+cd ..        # 回到 myservice/myservice 的上一层，即 myservice/
+swiftapi new resource order --project myservice          # model/schemas/service/router/test 五件套
+swiftapi new endpoint assign_ticket --project myservice --method POST
+```
+
+```
+  - resources/order/model.py
+  - resources/order/schemas.py
+  - resources/order/service.py
+  - resources/order/router.py
+  - resources/order/test_api.py
+下一步：
+  1) 迁移：swiftapi db revision --models myservice.models -m 'add order'
+  2) 测试：pytest resources/order/test_api.py -q
+已生成 myservice/endpoints/assign_ticket.py
+启动后即生效（自动装配）：/assign-ticket/；当前返回 501，请实现 assign_ticket()。
+```
+
+生成完补迁移并重启：
+
+```bash
+cd myservice
+swiftapi db revision --models myservice.models -m "add order" --dir migrations
+swiftapi db upgrade --dir migrations
+swiftapi check && swiftapi run --reload --port 8000
+```
+
+### 第 8 步：上线前清单
+
+| 项 | 做法 |
+|---|---|
+| 环境 | `app.env = "prod"`（触发严格校验：禁 SQLite、禁 HS256、密钥长度） |
+| 数据库 | `database.url` 换成 `postgresql+asyncpg://...` 或 `mysql+asyncmy://...`，并跑 `swiftapi db upgrade` |
+| 密钥 | `jwt_algorithm = "RS256"` + 真实私钥；`allow_insecure = false` |
+| 启动方式 | 生产别用 `swiftapi run`，用 `uvicorn --factory myservice.app:create_app --host 0.0.0.0 --port 8000 --workers N` |
+| 观测 | 保留 `/metrics`、`/readyz`；把 `log_format` 切 `json` 便于采集 |
+| 契约 | `swiftapi openapi spec --out openapi.json` 提交，PR 可 diff |
+
+### 常见问题
+
+| 现象 | 原因与解法 |
+|---|---|
+| `端口 8000 已被占用，占用者：PID xxx` | 换端口 `swiftapi run --port 8001`，或 `lsof -tiTCP:8000 -sTCP:LISTEN \| xargs kill` |
+| `找不到配置` / 用了内核默认值 | CLI 以**当前目录**为项目根：先 `cd` 进项目根目录，或显式 `--settings myservice.settings` |
+| `找不到项目目录: myservice` | 生成器要在项目包的**父目录**执行，`--project` 写包名 |
+| 换了目录后数据"不见了" | SQLite 相对路径相对**当前工作目录**：用绝对路径或固定工作目录 |
+| Windows 控制台中文乱码 | `chcp 65001` 或设 `PYTHONUTF8=1` |
+| `prod` 启动被拒 | 严格校验：关 SQLite（或显式 `allow_sqlite_in_prod`）、HS256 换 RS256 |
 
 ---
 
@@ -310,8 +522,8 @@ $ SWIFTAPI__SERVER__WORKERS=4 swiftapi config show
 | 出站白名单 | `outbound.allowed_hosts` | 配置化，不用改代码 |
 | 审计防篡改 | `swiftapi audit verify` | 哈希链，改/删任意一行都能定位 |
 
-完整报告：[audit-2026-11-30](https://github.com/0716gzs/SwiftAPI/blob/main/docs/security/audit-2026-11-30.md)、
-[audit-2026-12-01](https://github.com/0716gzs/SwiftAPI/blob/main/docs/security/audit-2026-12-01.md)（自审，非第三方）。
+完整报告：audit-2026-11-30、
+audit-2026-12-01（自审，非第三方）。
 
 ### 4. 可观测性（`core/observability`）
 
@@ -625,7 +837,7 @@ swiftapi run --port 8001                     # 或直接换端口
 | `swiftapi new resource <entity>` | CRUD 竖切六件套 + 3 个通过的测试（`--app` 生成到应用内） |
 | `swiftapi new endpoint <name>` | 单接口自包含文件（默认 501） |
 
-完整流程与硬性规则见上方 [使用规范](#使用规范) 与 [docs/guide/add-endpoint.md](https://github.com/0716gzs/SwiftAPI/blob/main/docs/guide/add-endpoint.md)。
+完整流程与硬性规则见上方 [使用规范](#使用规范) 与 docs/guide/add-endpoint.md。
 
 ## 用框架写一个真实项目（可行性验证）
 
@@ -633,13 +845,13 @@ swiftapi run --port 8001                     # 或直接换端口
 
 完整业务服务见 [`services/mall`](https://github.com/0716gzs/SwiftAPI/tree/main/services/mall/README.md)（商品 + 订单）：服务端计价、库存防超卖、订单状态机、HTTP 幂等、乐观锁、租户隔离、Outbox 自动中继、后台与 12 个业务测试；
 压测基线（PG 1000 RPS 读 p95 5.35ms / 50 RPS 写 p95 8.11ms，SQLite 拐点）见
-[mall-load-2026-12-01](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/mall-load-2026-12-01.md)。
+mall-load-2026-12-01。
 
 ```bash
 pytest tests/e2e -q        # 8 步完整旅程
 ```
 
-验证报告与发现的 6 个真实问题：[docs/ops/feasibility-helpdesk.md](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/feasibility-helpdesk.md)
+验证报告与发现的 6 个真实问题：docs/ops/feasibility-helpdesk.md
 
 ## 实测与定容（k6，2026-11-29）
 
@@ -652,14 +864,14 @@ pytest tests/e2e -q        # 8 步完整旅程
 **保守定容：1000 RPS/实例**（观测安全点 1500 RPS @ p99≈2ms，预留 33% 余量）。
 压测期间宿主机 load average 8，高 RPS 段有噪声；4000 RPS 目标需独立压测机复测。
 
-故障演练（toxiproxy）：DB 断连 / Redis 超时 / 下游 100% 失败 **4/4 通过**，见 [演练报告](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/drill-2026-11-29.md)。
+故障演练（toxiproxy）：DB 断连 / Redis 超时 / 下游 100% 失败 **4/4 通过**，见 演练报告。
 
 ## 能力边界（写死，不是 TODO）
 
-完整矩阵见 [能力矩阵](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/capability-matrix.md)。
+完整矩阵见 能力矩阵。
 
 - **多租户支持 row / schema / database 三种策略**：row 共享库；schema（PostgreSQL）每租户一个 schema；database 每租户一个库；
-- `hybrid` 未实现，启动即拒绝；物理隔离的 platform 表/中继按租户运行的边界见[能力矩阵](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/capability-matrix.md)；
+- `hybrid` 未实现，启动即拒绝；物理隔离的 platform 表/中继按租户运行的边界见能力矩阵；
 - 分页只有 offset，深翻页需业务键；
 - SQLite 删列/改约束不支持，需手写 batch 迁移；
 - Mongo 缓存/文档后端未实现；OTel 导出未实现（`otel_enabled=true` 启动即拒绝）；

@@ -1,0 +1,187 @@
+name: publish
+
+# 触发条件：main 分支上"版本号文件"发生变化即发布。
+# 版本号单一来源 = src/swiftapi/version.py 的 __version__（pyproject 用 hatch 从它读）。
+# 因此你的发布流程只有两步：改代码 → 改版本号 → push。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/swiftapi/version.py"
+      - "pyproject.toml"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "忽略「版本号未变化」校验，强制尝试发布"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ── 1. 判断这次提交是否需要发布 ────────────────────────────────
+  version:
+    name: detect version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+      reason: ${{ steps.v.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: read version & check PyPI
+        id: v
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          version=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' src/swiftapi/version.py \
+                    | sed -E 's/.*"([^"]+)".*/\1/' | head -1)
+          [ -n "$version" ] || { echo "::error::无法从 src/swiftapi/version.py 解析 __version__"; exit 1; }
+          echo "本次版本号：$version"
+
+          prev=$(git show HEAD~1:src/swiftapi/version.py 2>/dev/null \
+                 | grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' \
+                 | sed -E 's/.*"([^"]+)".*/\1/' | head -1 || true)
+          echo "上一版本号：${prev:-<无，首个提交>}"
+
+          # PyPI 上是否已经存在这个版本（存在就绝不重复上传，否则 job 会红）
+          if curl -fsS "https://pypi.org/pypi/swiftapi/json" -o /tmp/pypi.json 2>/dev/null; then
+            already=$(jq -r --arg v "$version" '.releases | has($v)' /tmp/pypi.json)
+          else
+            already=false   # 包还没发布过
+          fi
+          echo "PyPI 已存在 $version：$already"
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          if [ "$already" = "true" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "reason=版本 $version 已存在于 PyPI，跳过（改版本号后才会发布）" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" != "workflow_dispatch" ] && [ "$FORCE" != "true" ] && [ "$version" = "$prev" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "reason=版本号未变化（$version），跳过" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "reason=准备发布 $version" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: summary
+        run: |
+          echo "### 发布判定" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 版本：\`${{ steps.v.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 是否发布：\`${{ steps.v.outputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 原因：${{ steps.v.outputs.reason }}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ── 2. 发布前的门禁：单元测试必须全绿 ──────────────────────────
+  gate:
+    name: quality gate
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: install
+        run: uv sync --extra ci
+      - name: lint
+        run: uv run ruff check src tests
+      - name: unit tests
+        run: uv run pytest tests/unit -q
+
+  # ── 3. 打包并校验产物 ─────────────────────────────────────────
+  build:
+    name: build sdist & wheel
+    needs: [version, gate]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: build
+        run: uv build
+      - name: twine check
+        run: uvx twine check dist/*
+      - name: 产物版本必须与 __version__ 一致
+        env:
+          EXPECT: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l dist/
+          actual=$(ls dist/*.whl | head -1 | sed -E 's#.*/swiftapi-([^-]+)-.*#\1#')
+          echo "wheel 版本：$actual / 期望：$EXPECT"
+          [ "$actual" = "$EXPECT" ] || { echo "::error::产物版本与 __version__ 不一致"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # ── 4. 上传 PyPI（用仓库 Secret PYPI_API_TOKEN）────────────────
+  publish:
+    name: upload to PyPI
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/swiftapi/
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}   # 用户名由 action 固定为 __token__
+          packages-dir: dist/
+          print-hash: true
+          skip-existing: true
+
+  # ── 5. 打 tag 并建 GitHub Release（用 GITHUB_TOKEN，不会再触发本工作流）──
+  tag:
+    name: tag & release
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "tag v$V 已存在，跳过打 tag"
+          else
+            git tag -a "v$V" -m "release v$V"
+            git push origin "v$V"
+          fi
+          gh release create "v$V" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "v$V" \
+            --notes "PyPI: https://pypi.org/project/swiftapi/$V/ · 变更见 CHANGELOG.md" \
+            || echo "release 已存在，跳过"

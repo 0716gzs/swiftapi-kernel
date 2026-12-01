@@ -8,6 +8,14 @@ dist/
 .venv/
 venv/
 
+# ---- 本地文档（架构设计/内部笔记，不随仓库分发） ----
+/docs/
+
+# ---- 账号凭据：绝不允许进版本库 ----
+.account.txt
+.account.*.txt
+*.account.txt
+
 # ---- 工具缓存 ----
 .pytest_cache/
 .mypy_cache/
