@@ -124,7 +124,7 @@ Django 风格的三级路由：
 | 2 | 加一套 CRUD | `swiftapi new resource order --project shop --path ./services` | 6 文件 + 2 个通过的测试 |
 | 3 | 改字段 | 编辑 `resources/order/model.py` + `schemas.py` | 契约与表结构同步 |
 | 4 | 生成迁移 | `swiftapi db revision --models shop.models -m "add order"` | `migrations/<rev>.py`（目标快照） |
-| 5 | 执行迁移 | `swiftapi db upgrade --dir migrations` | 表建好（幂等，第二次 0 条） |
+| 5 | 执行迁移 | `swiftapi db upgrade --dir migrations   # 在项目根目录可省略 -s（自动发现 conf/settings.py）` | 表建好（幂等，第二次 0 条） |
 | 6 | 跑测试 | `pytest shop/resources/order/test_api.py -q` | 2 passed |
 | 7 | 启动验收 | `uvicorn --factory shop.app:create_app --port 8001` | `/docs` 可见新接口 |
 
@@ -175,7 +175,7 @@ swiftapi new endpoint assign_ticket --project shop --method POST   --route "/ord
 | 关闭幂等 | `swiftapi new resource <entity> --project <pkg> --no-idempotency` |
 | 加单接口 | `swiftapi new endpoint <name> --project <pkg> --route <path> [--prefix]` |
 | 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
-| 执行迁移 | `swiftapi db upgrade --dir migrations [--dry-run] [--allow-destructive]` |
+| 执行迁移 | `swiftapi db upgrade --dir migrations   # 在项目根目录可省略 -s（自动发现 conf/settings.py） [--dry-run] [--allow-destructive]` |
 | 迁移历史 | `swiftapi db history` |
 | 导出契约 | `swiftapi openapi spec --out openapi.json` |
 | 生成前端类型 | `swiftapi openapi ts --out clients/ts/types.ts` |
@@ -505,8 +505,8 @@ swiftapi admin prune-throttle --older-than-hours 24 -s app.conf.settings
 
 ```bash
 swiftapi db revision --models myproject.models -m "create order"
-swiftapi db upgrade --dir migrations --dry-run    # 先看 SQL
-swiftapi db upgrade --dir migrations
+swiftapi db upgrade --dir migrations   # 在项目根目录可省略 -s（自动发现 conf/settings.py） --dry-run    # 先看 SQL
+swiftapi db upgrade --dir migrations   # 在项目根目录可省略 -s（自动发现 conf/settings.py）
 swiftapi db history
 ```
 

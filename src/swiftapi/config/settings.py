@@ -12,7 +12,9 @@ from __future__ import annotations
 import hashlib
 import importlib
 import os
+import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
@@ -620,13 +622,35 @@ class ModuleSettingsSource(PydanticBaseSettingsSource):
         return _load_settings_module(module_path)
 
 
+def discover_settings_module(start: Path | None = None) -> tuple[str, Path] | None:
+    """向上查找项目根（含 `conf/settings.py` 且自身是包），返回 (模块路径, 项目根)。
+
+    有了它，在项目根目录直接跑 `swiftapi db upgrade` 不用再写 `-s`。
+    """
+    current = (start or Path.cwd()).resolve()
+    for candidate in (current, *current.parents):
+        conf = candidate / "conf" / "settings.py"
+        if conf.is_file() and (candidate / "__init__.py").is_file():
+            return f"{candidate.name}.conf.settings", candidate
+    return None
+
+
 def load_settings(settings_module: str | None = None, **overrides: Any) -> Settings:
     """加载配置：用户模块 + 环境变量 + 显式覆盖。
 
+    未显式指定模块时，自动发现当前目录所属项目的 `conf/settings.py`。
     失败时抛 SettingsError（由 app factory / CLI 决定如何退出）。
     """
     global _active_module
     previous = _active_module
+    if settings_module is None and not os.environ.get("SWIFTAPI_SETTINGS_MODULE"):
+        discovered = discover_settings_module()
+        if discovered is not None:
+            module, root = discovered
+            parent = str(root.parent)
+            if parent not in sys.path:
+                sys.path.insert(0, parent)
+            settings_module = module
     if settings_module:
         _active_module = settings_module
     try:

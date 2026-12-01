@@ -12,6 +12,7 @@ from typing import Any, Final, Protocol
 
 import structlog
 from sqlalchemy.exc import DBAPIError as _DatabaseError
+from sqlalchemy.exc import IntegrityError as _IntegrityError
 
 from swiftapi.core.errors.base import AppError
 from swiftapi.core.errors.codes import ErrorCode
@@ -49,6 +50,23 @@ def problem_response(
         status_code=int(payload["status"]),
         headers=headers,
         media_type=PROBLEM_MEDIA_TYPE,
+    )
+
+
+async def integrity_error_handler(request: Request, exc: BaseException) -> Response:
+    """唯一约束/外键冲突 → 409，而不是 503。
+
+    这类是"客户端数据冲突"，不是数据库不可用；细节（含 SQL/参数）只进日志。
+    """
+    logger.warning(
+        "db.integrity_error",
+        error=type(exc).__name__,
+        path=request.path,
+    )
+    return problem_response(
+        ErrorCode.CONFLICT,
+        detail="数据冲突：唯一约束或关联记录不满足",
+        instance=request.path,
     )
 
 
@@ -129,6 +147,8 @@ def register_exception_handlers(app: _ExceptionHandlerHost) -> None:
     """注册顺序即匹配顺序：越具体的类型越靠前，Exception 兜底最后。"""
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(AppError, app_error_handler)
+    # 顺序敏感：isinstance 按注册顺序匹配，IntegrityError 必须先于 DBAPIError
+    app.add_exception_handler(_IntegrityError, integrity_error_handler)
     app.add_exception_handler(_DatabaseError, database_error_handler)
     # asyncpg 在"连不上"时直接抛 ConnectionRefusedError（不是 DBAPIError）
     app.add_exception_handler(ConnectionError, database_error_handler)

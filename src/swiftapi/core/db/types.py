@@ -10,13 +10,43 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Numeric, String, Text, Uuid
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator, TypeEngine
 
-# 主键统一 UUIDv7（应用侧生成，时间有序），SQLAlchemy 的 Uuid 会按方言选原生/二进制/字符串
-UUIDType: TypeEngine[Any] = Uuid(as_uuid=True)
+
+class UUIDType(TypeDecorator[Any]):
+    """UUID 列：方言感知（PG uuid / MySQL BINARY(16) / SQLite CHAR(32)）。
+
+    额外做一件 SQLAlchemy 默认不做的事：**接受 str 并自动转 UUID**。
+    否则 `Model.id == "..."` 会抛 "'str' object has no attribute 'hex'"，
+    这个报错对使用者毫无指向性（真实踩过：事件消费者传了 str）。
+    """
+
+    impl = Uuid(as_uuid=True)
+    cache_ok = True
+
+    @property
+    def python_type(self) -> type[Any]:
+        # TypeDecorator 默认不透传，后台按主键类型转换时需要它（String PK 靠这个分支区分）
+        return UUID
+
+    def process_bind_param(self, value: Any, dialect: Dialect) -> Any:
+        if value is None or isinstance(value, UUID):
+            return value
+        if isinstance(value, str):
+            try:
+                return UUID(value)
+            except ValueError as exc:
+                raise ValueError(f"非法 UUID 字符串: {value!r}") from exc
+        return value
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> Any:
+        if value is None or isinstance(value, UUID):
+            return value
+        return UUID(str(value))
 
 # JSON：PG 上是 jsonb，MySQL 是 json，SQLite 落到 TEXT
 JSONType: TypeEngine[Any] = JSON()

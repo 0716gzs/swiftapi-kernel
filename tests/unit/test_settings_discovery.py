@@ -1,0 +1,53 @@
+"""配置自动发现：在项目根目录跑 CLI 不必再写 `-s`。"""
+
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+from swiftapi.config.settings import discover_settings_module, load_settings
+
+
+def _make_project(root: Path, name: str = "demo") -> Path:
+    project = root / name
+    (project / "conf").mkdir(parents=True)
+    (project / "__init__.py").write_text("", encoding="utf-8")
+    (project / "conf" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "conf" / "settings.py").write_text(
+        textwrap.dedent(
+            """
+            settings = {
+                "app": {"name": "discovered-app", "env": "test"},
+                "database": {"url": "sqlite+aiosqlite:///./found.db"},
+                "docs": {"enabled": False},
+            }
+            """
+        ),
+        encoding="utf-8",
+    )
+    return project
+
+
+def test_discovers_project_settings(tmp_path: Path, monkeypatch) -> None:
+    project = _make_project(tmp_path)
+    monkeypatch.chdir(project)
+
+    found = discover_settings_module()
+    assert found is not None
+    assert found[0] == "demo.conf.settings"
+
+    settings = load_settings()
+    assert settings.app.name == "discovered-app"
+    assert "found.db" in settings.database.url.get_secret_value()
+
+
+def test_returns_none_outside_project(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert discover_settings_module() is None
+
+
+def test_explicit_module_wins(tmp_path: Path, monkeypatch) -> None:
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    settings = load_settings("demo.conf.settings")
+    assert settings.app.name == "discovered-app"
