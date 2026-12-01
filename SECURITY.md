@@ -10,7 +10,7 @@
 
 **不要开公开 Issue。** 请使用 GitHub 的私密安全公告：
 
-<https://github.com/0716gzs/SwiftAPI/security/advisories/new>
+<https://github.com/0716gzs/swiftapi-kernel/security/advisories/new>
 
 报告里请包含：影响版本、复现步骤/最小 PoC、影响面（数据泄漏/越权/RCE/DoS）、
 以及你期望的修复时间。我们会在 **72 小时内确认**，**7 天内给出评估结论**。

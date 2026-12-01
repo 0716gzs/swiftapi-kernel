@@ -147,7 +147,7 @@ MODE=write WRITE_RATE=50   DURATION=20s k6 run tests/perf/load.js
 
 2026-12-01 本地实测：PG 读 p95 **5.35ms**、写 p95 **8.11ms**，错误率 0%；
 SQLite 在 1000 RPS 出现拐点（p95 1.53s、4.5% 超时），200 RPS 时 p95 4.93ms。
-完整数据与复现步骤：[docs/ops/mall-load-2026-12-01.md](https://github.com/0716gzs/SwiftAPI/blob/main/docs/ops/mall-load-2026-12-01.md)。
+完整数据与复现步骤见本地 `docs/ops/mall-load-2026-12-01.md`（不随公开仓库分发）。
 
 ## 运维命令
 

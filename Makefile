@@ -2,7 +2,7 @@ PY ?= .venv/bin/python
 PORT ?= 8000
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch audit test-matrix test-services bench clean
+.PHONY: help install dev run test cov lint fmt type check arch audit test-matrix test-services bench clean req
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -16,6 +16,7 @@ help:
 	@echo "make arch     分层依赖检查（import-linter）"
 	@echo "make audit    安全审计（bandit + pip-audit）"
 	@echo "make check    lint + type + arch + test 全量门禁"
+	@echo "make req      从 uv.lock 重新导出 requirements.txt / requirements-dev.txt"
 	@echo "make bench    k6 压测（需安装 k6）"
 
 install:
@@ -45,6 +46,11 @@ type:
 
 arch:
 	.venv/bin/lint-imports
+
+# 依赖清单：版本号来自 uv.lock，改 pyproject.toml 后重跑本目标并提交
+req:
+	uv export --no-hashes --no-dev --no-emit-project -o requirements.txt
+	uv export --no-hashes --extra dev --no-emit-project -o requirements-dev.txt
 
 audit:
 	$(PY) -m bandit -q -ll -r src

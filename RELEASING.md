@@ -1,6 +1,7 @@
 # 发布流程
 
-PyPI 包名：`swiftapi`。**发布全自动化**：改完代码 → 改版本号 → push 到 `main`，
+PyPI 发行名：`swiftapi-kernel`（import 包名与 CLI 命令仍是 `swiftapi`）。
+**发布全自动化**：改完代码 → 改版本号 → push 到 `main`，
 GitHub Actions 自动判定、打包、上传 PyPI、打 tag、建 Release。
 
 ## 0. 一句话流程
@@ -37,12 +38,23 @@ __version__ = "0.1.1"
 
 另外记得在 `CHANGELOG.md` 增加对应小节（给人看，不参与构建）。
 
+### 1.1 依赖清单（requirements.txt）
+
+`requirements.txt` / `requirements-dev.txt` 不是手写的，由 `uv.lock` 导出：
+
+```bash
+make req     # = uv export --no-hashes ... -o requirements.txt / requirements-dev.txt
+```
+
+改了 `pyproject.toml` 的依赖后重跑一次并提交，保证本地、CI、PyPI 三处解析一致。
+`uv.lock` 本身也要提交，CI 的 `uv sync` 直接用它，构建可复现。
+
 ## 2. 一次性配置（GitHub Secrets）
 
 token 存放在本地 `.account.txt`（已被 `.gitignore` 忽略，不会进仓库）：
 
 ```bash
-gh secret set PYPI_API_TOKEN --repo 0716gzs/SwiftAPI \
+gh secret set PYPI_API_TOKEN --repo 0716gzs/swiftapi-kernel \
   --body "$(sed -n 's/^token = //p' .account.txt)"
 ```
 

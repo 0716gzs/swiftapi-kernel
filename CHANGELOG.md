@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- 依赖清单：提交 `uv.lock`，`requirements.txt` 按 `uv.lock` 重新导出（修正旧包名、补平台标记），
+  新增 `requirements-dev.txt`；`make req` 一键重生成；
+- 文档：README「从 0 到 1」补充依赖清单说明，修正指向本地 `docs/` 的失效路径；
+  RELEASING 修正 PyPI 发行名（`swiftapi-kernel`）与仓库名；
+- CI：publish 工作流 tag 步骤补齐 bot 身份（`git config user.name/email`），修复打 tag 失败。
+
 ## 0.1.0
 
 首个可安装版本（PyPI 预览）。

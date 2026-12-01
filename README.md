@@ -263,6 +263,10 @@ curl -s localhost:8000/metrics    # Prometheus 指标
 curl -s localhost:8000/openapi.json | head -c 200
 ```
 
+> 依赖清单：`requirements.txt` 是运行时固定版本，`requirements-dev.txt` 额外含测试/静态检查工具，
+> 两者都由 `make req` 从 `uv.lock` 导出。改完 `pyproject.toml` 的依赖后重跑 `make req` 并提交，
+> 保证本地、CI、PyPI 安装三处解析结果一致。
+
 启动后会打印一条 `app.started` 结构化日志，其中 `config` 字段是**脱敏后的生效配置摘要**（含数据库方言、池大小、缓存后端、租户策略、JWT 指纹），排障时第一眼就看它。
 
 ### CLI
@@ -837,7 +841,7 @@ swiftapi run --port 8001                     # 或直接换端口
 | `swiftapi new resource <entity>` | CRUD 竖切六件套 + 3 个通过的测试（`--app` 生成到应用内） |
 | `swiftapi new endpoint <name>` | 单接口自包含文件（默认 501） |
 
-完整流程与硬性规则见上方 [使用规范](#使用规范) 与 docs/guide/add-endpoint.md。
+完整流程与硬性规则见上方 [使用规范](#使用规范)；本地开发另见 `docs/guide/add-endpoint.md`（不随公开仓库分发）。
 
 ## 用框架写一个真实项目（可行性验证）
 
@@ -851,7 +855,7 @@ mall-load-2026-12-01。
 pytest tests/e2e -q        # 8 步完整旅程
 ```
 
-验证报告与发现的 6 个真实问题：docs/ops/feasibility-helpdesk.md
+验证报告与发现的 6 个真实问题见本地 `docs/ops/feasibility-helpdesk.md`（不随公开仓库分发）。
 
 ## 实测与定容（k6，2026-11-29）
 
