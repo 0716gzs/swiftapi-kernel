@@ -13,7 +13,10 @@
   仅 `hybrid` 拒绝），并修正指向本地 `docs/` 的失效链接；
 - 体验：README 增加 PyPI / Python / CI / License / Typed 徽章；新增 `make bump V=x.y.z`
   一键改版本号；CHANGELOG 修正 `release.yml` → `publish.yml`；
-- 元数据：PyPI 分类器补全（Web Environment / AsyncIO / OS Independent / Topic 等）。
+- 元数据：PyPI 分类器补全（Web Environment / AsyncIO / OS Independent / Topic 等）；
+- 文档重构：README 精简为「使用介绍 + 快速上手」；完整使用规范/硬性规则迁至本地
+  `docs/使用注意文档.md`；新增本地 `docs/发布文档.md`（详细发布流程）与仓库根 `AGENTS.md`
+  （AI 代理索引与硬约束）。
 
 ## 0.1.0
 
