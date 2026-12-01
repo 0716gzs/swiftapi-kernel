@@ -10,7 +10,7 @@
 | 仓库 | <https://github.com/0716gzs/swiftapi-kernel> |
 | PyPI 发行名 | `swiftapi-kernel` |
 | import 包名 / CLI | `swiftapi` / `swiftapi`（别名 `swift-api`） |
-| 版本唯一来源 | `src/swiftapi/version.py` 的 `__version__`（当前 `0.1.0`） |
+| 版本唯一来源 | `src/swiftapi/version.py` 的 `__version__`（当前 `0.1.1`） |
 | 技术栈 | Python ≥ 3.12、Pydantic v2、SQLAlchemy 2（async）、自研 ASGI、orjson、structlog、Typer |
 | 质量门禁 | ruff + mypy --strict + import-linter + pytest（覆盖率 ≥ 85%） |
 

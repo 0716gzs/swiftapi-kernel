@@ -4,5 +4,5 @@ from __future__ import annotations
 
 from typing import Final
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 API_PREFIX: Final[str] = "/api/v1"

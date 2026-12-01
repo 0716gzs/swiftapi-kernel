@@ -14,12 +14,13 @@ from swiftapi.core.db.crud import CRUDBase
 from swiftapi.core.docs.tsgen import generate_typescript
 from swiftapi.core.errors.base import AppError
 from swiftapi.db import BaseModel, ShortText, TenantScopedModel, UUIDType
+from swiftapi.version import __version__ as current_version
 
 
 def test_package_lazy_attributes() -> None:
     assert callable(swiftapi.create_app)
     assert callable(swiftapi.build_app)
-    assert swiftapi.__version__ == "0.1.0"
+    assert swiftapi.__version__ == current_version
     with pytest.raises(AttributeError):
         _ = swiftapi.not_a_real_attribute  # type: ignore[attr-defined]
 

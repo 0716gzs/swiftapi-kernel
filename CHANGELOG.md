@@ -2,7 +2,7 @@
 
 > 发版时把下面的「Unreleased」改成对应版本号，并写明日期。
 
-## Unreleased
+## 0.1.1（2026-12-01）
 
 - 依赖清单：提交 `uv.lock`，`requirements.txt` 按 `uv.lock` 重新导出（修正旧包名、补平台标记），
   新增 `requirements-dev.txt`；`make req` 一键重生成；
@@ -16,7 +16,9 @@
 - 元数据：PyPI 分类器补全（Web Environment / AsyncIO / OS Independent / Topic 等）；
 - 文档重构：README 精简为「使用介绍 + 快速上手」；完整使用规范/硬性规则迁至本地
   `docs/使用注意文档.md`；新增本地 `docs/发布文档.md`（详细发布流程）与仓库根 `AGENTS.md`
-  （AI 代理索引与硬约束）。
+  （AI 代理索引与硬约束）；
+- 测试：`test_package_lazy_attributes` 不再硬编码版本号，改为从 `version.py` 读取，
+  避免每次发版被发布门禁（`pytest tests/unit`）阻断。
 
 ## 0.1.0
 
