@@ -79,6 +79,23 @@ TWINE_PASSWORD="$(sed -n 's/^token = //p' .account.txt)" \
   uvx twine upload dist/*
 ```
 
+### 4.1 上传报 403 的排查（首次发布最容易踩）
+
+```
+403 The user '0716gzs' isn't allowed to upload to project 'swiftapi'.
+```
+
+认证本身是**成功**的（否则报 `Invalid or non-existent authentication information`），
+所以问题只可能在这两处：
+
+| 原因 | 判定方法 | 处理 |
+|---|---|---|
+| **名字不可用**：`swiftapi` 已被他人注册但从未发版（JSON API 查不到，因为没有任何 release） | <https://pypi.org/manage/projects/> 里看不到 `swiftapi`，但你上传被拒 | 换一个 PyPI 上确实没人占用的发行名（**保留** `import swiftapi` 与 `swiftapi` 命令不动，只改 `pyproject.toml` 的 `name`），或按 PEP 541 申请转移 |
+| **token 被限定到某个项目** | <https://pypi.org/manage/account/token/> 看该 token 的 Scope | 新建 scope 为 **Entire account (all projects)** 的 token，更新 `.account.txt` 与仓库 Secret |
+
+判断技巧：项目级 token 无法**创建**新项目，所以首次发布必须用整账号级 token，
+或改用下面的 Trusted Publishing（pending publisher 允许给“还不存在的项目”预授权）。
+
 ## 5. 发布后验证
 
 ```bash

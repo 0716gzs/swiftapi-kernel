@@ -140,15 +140,27 @@ jobs:
     environment:
       name: pypi
       url: https://pypi.org/project/swiftapi/
+    permissions:
+      id-token: write   # Trusted Publishing（OIDC）用；用 token 时无副作用
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
+      - name: 选择认证方式
+        env:
+          HAS_TOKEN: ${{ secrets.PYPI_API_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" = "true" ]; then
+            echo "认证方式：仓库 Secret PYPI_API_TOKEN"
+          else
+            echo "::notice::未配置 PYPI_API_TOKEN，改用 Trusted Publishing（需在 PyPI 配置 pending publisher）"
+          fi
       - name: publish
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}   # 用户名由 action 固定为 __token__
+          # 留空则自动走 OIDC；填了 Secret 就用 token（用户名由 action 固定为 __token__）
+          password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist/
           print-hash: true
           skip-existing: true
