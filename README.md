@@ -10,7 +10,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户、Outbox、管理后台。
 
-> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.1（Beta）**，Python ≥ 3.12。
+> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.2（Beta）**，Python ≥ 3.12。
 
 ---
 
@@ -38,7 +38,7 @@
 
 ```bash
 pip install swiftapi-kernel
-swiftapi version          # → swiftapi 0.1.1
+swiftapi version          # → swiftapi 0.1.2
 ```
 
 默认依赖已包含 **SQLite 驱动 + uvicorn + httpx**，装完即可跑通全流程。按需加后端（只改配置，不改代码）：
