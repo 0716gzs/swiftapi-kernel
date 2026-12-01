@@ -1,12 +1,19 @@
 # Changelog
 
+> 发版时把下面的「Unreleased」改成对应版本号，并写明日期。
+
 ## Unreleased
 
 - 依赖清单：提交 `uv.lock`，`requirements.txt` 按 `uv.lock` 重新导出（修正旧包名、补平台标记），
   新增 `requirements-dev.txt`；`make req` 一键重生成；
 - 文档：README「从 0 到 1」补充依赖清单说明，修正指向本地 `docs/` 的失效路径；
   RELEASING 修正 PyPI 发行名（`swiftapi-kernel`）与仓库名；
-- CI：publish 工作流 tag 步骤补齐 bot 身份（`git config user.name/email`），修复打 tag 失败。
+- CI：publish 工作流 tag 步骤补齐 bot 身份（`git config user.name/email`），修复打 tag 失败；
+- 文档准确性：SECURITY 修正「schema/database 物理隔离被拒绝」的过时描述（实际已实现，
+  仅 `hybrid` 拒绝），并修正指向本地 `docs/` 的失效链接；
+- 体验：README 增加 PyPI / Python / CI / License / Typed 徽章；新增 `make bump V=x.y.z`
+  一键改版本号；CHANGELOG 修正 `release.yml` → `publish.yml`；
+- 元数据：PyPI 分类器补全（Web Environment / AsyncIO / OS Independent / Topic 等）。
 
 ## 0.1.0
 
@@ -52,7 +59,7 @@
 - 生产环境默认禁止 SQLite（`allow_sqlite_in_prod` 可显式豁免）；
 - 默认监听地址改为 `127.0.0.1`，公网部署需显式 `0.0.0.0`；
 - 安全门禁：`bandit -ll` + `pip-audit`（CI security job / `make audit`）；
-- 发布工程：`release.yml`（Trusted Publishing）、`SECURITY.md`、`RELEASING.md`、
+- 发布工程：`publish.yml`（Trusted Publishing 可选）、`SECURITY.md`、`RELEASING.md`、
   CI 覆盖 Ubuntu/macOS/Windows + Python 3.12/3.13 + wheel/sdist 干净安装。
 
 ### 后台（本版本修复）

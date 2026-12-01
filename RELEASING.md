@@ -11,7 +11,7 @@ GitHub Actions 自动判定、打包、上传 PyPI、打 tag、建 Release。
 git add -A && git commit -m "feat: xxx"
 
 # 2) 只改这一处版本号（0.1.0 → 0.1.1）
-#    文件：src/swiftapi/version.py 的 __version__
+#    make bump V=0.1.1      # 等价于手改 src/swiftapi/version.py 的 __version__
 
 # 3) push 到 main —— 剩下全自动
 git push origin main
@@ -27,7 +27,11 @@ git push origin main
 
 ## 1. 版本号：单一来源
 
-版本号**只有一处**：`src/swiftapi/version.py`
+版本号**只有一处**：`src/swiftapi/version.py`。推荐用命令改，避免手滑：
+
+```bash
+make bump V=0.1.1
+```
 
 ```python
 __version__ = "0.1.1"

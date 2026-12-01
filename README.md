@@ -1,5 +1,11 @@
 # SwiftAPI
 
+[![PyPI](https://img.shields.io/pypi/v/swiftapi-kernel?color=blue)](https://pypi.org/project/swiftapi-kernel/)
+[![Python](https://img.shields.io/pypi/pyversions/swiftapi-kernel)](https://pypi.org/project/swiftapi-kernel/)
+[![CI](https://github.com/0716gzs/swiftapi-kernel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/0716gzs/swiftapi-kernel/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/0716gzs/swiftapi-kernel/blob/main/LICENSE)
+[![Typed](https://img.shields.io/badge/typing-py.typed-blue)](https://github.com/0716gzs/swiftapi-kernel/blob/main/src/swiftapi/py.typed)
+
 **异步微服务工程内核** —— **不依赖任何 Web 框架**（无 FastAPI / Starlette / Django / Flask），自研 ASGI 微框架 + Pydantic 契约，补齐"从 hello world 到能上生产"之间那段没人愿意写、但每个团队都要重写一遍的代码。
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户。
@@ -249,7 +255,7 @@ swiftapi new project demo --path .
 # 方式 B：从源码开发
 # 1) 环境：Python 3.12+、uv
 uv venv --python 3.12 .venv
-source .venv/bin/activate          # 之后 swiftapi / uvicorn 才在 PATH 里
+source .venv/bin/activate          # 之后 swiftapi / uvicorn 才在 PATH 里（Windows：.venv\Scripts\activate）
 uv pip install -e ".[dev]"
 
 # 2) 启动（开发模式，自动重载）

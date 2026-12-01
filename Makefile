@@ -2,7 +2,7 @@ PY ?= .venv/bin/python
 PORT ?= 8000
 SWIFTAPI ?= $(PY) -m swiftapi.cli.main
 
-.PHONY: help install dev run test cov lint fmt type check arch audit test-matrix test-services bench clean req
+.PHONY: help install dev run test cov lint fmt type check arch audit test-matrix test-services bench clean req bump
 
 help:
 	@echo "make install  安装依赖（含 dev）"
@@ -17,6 +17,7 @@ help:
 	@echo "make audit    安全审计（bandit + pip-audit）"
 	@echo "make check    lint + type + arch + test 全量门禁"
 	@echo "make req      从 uv.lock 重新导出 requirements.txt / requirements-dev.txt"
+	@echo "make bump     改版本号：make bump V=0.1.1（只改 src/swiftapi/version.py）"
 	@echo "make bench    k6 压测（需安装 k6）"
 
 install:
@@ -46,6 +47,12 @@ type:
 
 arch:
 	.venv/bin/lint-imports
+
+# 发版第一步：改版本号（唯一来源），随后 push 即触发 publish 工作流
+bump:
+	@test -n "$(V)" || { echo "用法: make bump V=0.1.1"; exit 1; }
+	@python3 -c "import pathlib,re; p=pathlib.Path('src/swiftapi/version.py'); s=p.read_text(encoding='utf-8'); s2,n=re.subn(r'__version__\s*=\s*\"[^\"]+\"', '__version__ = \"$(V)\"', s, count=1); assert n==1, 'version.py 中未找到 __version__'; p.write_text(s2, encoding='utf-8'); print('version.py -> $(V)')"
+	@echo "下一步：更新 CHANGELOG.md，然后 git add -A && git commit && git push；publish 工作流会自动打包上传 PyPI"
 
 # 依赖清单：版本号来自 uv.lock，改 pyproject.toml 后重跑本目标并提交
 req:
