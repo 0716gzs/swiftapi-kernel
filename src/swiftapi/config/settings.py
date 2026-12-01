@@ -34,6 +34,24 @@ from swiftapi.config.constants import SUPPORTED_DB_SCHEMES
 # 风格的"用户配置文件"入口：SWIFTAPI_SETTINGS_MODULE=myproject.settings
 SETTINGS_MODULE_ENV = "SWIFTAPI_SETTINGS_MODULE"
 _active_module: str | None = None
+#: 最近一次加载的来源信息（CLI 排障用：到底读了哪个配置文件、连的哪个库）
+_last_source: dict[str, Any] = {}
+
+
+def active_settings_source() -> dict[str, Any]:
+    return dict(_last_source)
+
+
+def describe_database(settings: Settings) -> str:
+    """把库目标描述成人能读的一行（sqlite 显示绝对路径）。"""
+    url = settings.database.url.get_secret_value()
+    if settings.database.dialect == "sqlite":
+        raw = url.split("///", 1)[-1].lstrip("/")
+        path = Path(raw)
+        absolute = path if path.is_absolute() else (Path.cwd() / path)
+        return f"sqlite {absolute.resolve()}"
+    host = urlsplit(url).hostname or "?"
+    return f"{settings.database.dialect} {host}:{urlsplit(url).port or ''}"
 
 
 class Env(StrEnum):
@@ -643,19 +661,32 @@ def load_settings(settings_module: str | None = None, **overrides: Any) -> Setti
     """
     global _active_module
     previous = _active_module
-    if settings_module is None and not os.environ.get("SWIFTAPI_SETTINGS_MODULE"):
-        discovered = discover_settings_module()
-        if discovered is not None:
-            module, root = discovered
+    auto_discovered = False
+    env_module = os.environ.get("SWIFTAPI_SETTINGS_MODULE")
+    if settings_module is None and not env_module:
+        found = discover_settings_module()
+        if found is not None:
+            module, root = found
             parent = str(root.parent)
             if parent not in sys.path:
                 sys.path.insert(0, parent)
             settings_module = module
+            auto_discovered = True
     if settings_module:
         _active_module = settings_module
+    source: dict[str, Any] = {
+        "module": settings_module or env_module or None,
+        "discovered": auto_discovered,
+        "from_env": bool(env_module) and not auto_discovered,
+        "cwd": str(Path.cwd()),
+    }
     try:
-        return Settings(**overrides)
+        result = Settings(**overrides)
     except ValidationError as exc:
         raise SettingsError(format_validation_error(exc)) from exc
     finally:
         _active_module = previous
+    source["database"] = describe_database(result)
+    _last_source.clear()
+    _last_source.update(source)
+    return result

@@ -51,3 +51,42 @@ def test_explicit_module_wins(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     settings = load_settings("demo.conf.settings")
     assert settings.app.name == "discovered-app"
+
+
+def test_source_info_is_recorded(tmp_path: Path, monkeypatch) -> None:
+    from swiftapi.config.settings import active_settings_source, describe_database
+
+    project = _make_project(tmp_path)
+    monkeypatch.chdir(project)
+    settings = load_settings()
+
+    source = active_settings_source()
+    assert source["module"] == "demo.conf.settings"
+    assert source["discovered"] is True
+    assert source["from_env"] is False
+    assert str(project) in str(source["database"])
+
+    described = describe_database(settings)
+    assert described.startswith("sqlite ")
+    assert (project / "found.db").resolve().as_posix() in described
+
+
+def test_cli_config_show_reports_source(tmp_path: Path) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    project = _make_project(tmp_path)
+    result = subprocess.run(
+        [sys.executable, "-m", "swiftapi.cli.main", "config", "show", "--json"],
+        cwd=project,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["source"]["module"] == "demo.conf.settings"
+    assert payload["settings"]["app"]["name"] == "discovered-app"

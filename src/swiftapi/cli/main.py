@@ -65,10 +65,28 @@ def version() -> None:
 @config_app.command("show")
 def config_show(
     settings: str | None = typer.Option(None, "--settings", "-s", help="settings 模块路径"),
+    as_json: bool = typer.Option(False, "--json", help="输出机器可读 JSON（含来源）"),
 ) -> None:
-    """打印生效配置摘要（密钥只显示指纹）。"""
+    """打印生效配置摘要（密钥只显示指纹）+ 配置来源。"""
+    from swiftapi.config.settings import active_settings_source
+
     settings_obj = _load_or_exit(settings)
+    source = active_settings_source()
     summary = settings_obj.redacted_summary()  # type: ignore[attr-defined]
+
+    if as_json:
+        console.print_json(json.dumps({"source": source, "settings": summary}, ensure_ascii=False, default=str))
+        return
+
+    table = Table(title="配置来源")
+    table.add_column("项")
+    table.add_column("值")
+    table.add_row("settings 模块", str(source.get("module") or "内核默认值"))
+    mode = "自动发现" if source.get("discovered") else ("环境变量" if source.get("from_env") else "显式/默认")
+    table.add_row("发现方式", mode)
+    table.add_row("工作目录", str(source.get("cwd") or "-"))
+    table.add_row("数据库", str(source.get("database") or "-"))
+    console.print(table)
     console.print_json(json.dumps(summary, ensure_ascii=False, default=str))
 
 

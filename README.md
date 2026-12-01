@@ -47,7 +47,7 @@ curl -s localhost:8000/openapi.json | head -c 200
 
 ```bash
 swiftapi version          # 版本
-swiftapi config show      # 生效配置（密钥只显示指纹）
+swiftapi config show      # 生效配置 + 来源（读了哪个 settings、连的哪个库）
 swiftapi check            # 启动自检：配置 + 依赖图（不连接任何外部服务）
 swiftapi run --reload     # 本地启动
 ```

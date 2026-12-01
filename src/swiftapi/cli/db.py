@@ -37,6 +37,18 @@ def _database(settings: Settings) -> Database:
     return create_database(settings)
 
 
+def _announce(resolved: object) -> None:
+    """每次 db 命令都先说清楚：读的哪个配置、连的哪个库。"""
+    from swiftapi.config.settings import active_settings_source, describe_database
+
+    source = active_settings_source()
+    module = source.get("module") or "内核默认值"
+    how = "（自动发现）" if source.get("discovered") else ""
+    console.print(
+        f"[dim]配置: {module}{how} → {describe_database(resolved)}[/dim]"  # type: ignore[arg-type]
+    )
+
+
 def _import_models(modules: list[str]) -> None:
     for module in modules:
         try:
@@ -57,6 +69,7 @@ def revision(
 ) -> None:
     """按当前模型生成一份迁移文件（不执行）。"""
     resolved = _settings(settings)
+    _announce(resolved)
     _import_models(models)
     # 内核自带表（outbox / processed_event / admin_audit）必须一起进迁移
     import swiftapi.core.framework_models  # noqa: F401
@@ -78,6 +91,7 @@ def upgrade(
 ) -> None:
     """执行尚未应用的迁移。"""
     resolved = _settings(settings)
+    _announce(resolved)
     chain = load_chain(directory)
     if not chain:
         console.print(f"[yellow]没有迁移文件[/yellow]（目录：{directory}）")
