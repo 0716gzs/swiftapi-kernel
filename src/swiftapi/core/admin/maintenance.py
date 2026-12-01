@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy.exc import OperationalError
+
 from swiftapi.config.settings import Settings
 from swiftapi.core.admin.accounts import prune_login_throttle
 from swiftapi.core.db.engine import Database
@@ -24,6 +26,16 @@ async def prune_throttle_once(database: Database, settings: Settings) -> int:
                 session, older_than_s=settings.admin.throttle_retention_s
             )
             await session.commit()
+    except OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            # 还没跑迁移：这不是故障，别把 SQL 打到 warning 里吓人
+            logger.info(
+                "admin.throttle_table_missing",
+                hint="执行 swiftapi db upgrade 建表后即可自动清理",
+            )
+        else:
+            logger.warning("admin.throttle_prune_failed", error=str(exc))
+        return 0
     except Exception as exc:  # 维护任务失败不能影响服务
         logger.warning("admin.throttle_prune_failed", error=str(exc))
         return 0
