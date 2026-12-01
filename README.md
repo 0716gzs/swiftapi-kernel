@@ -61,7 +61,7 @@ make dev
 ## 快速上手（5 分钟）
 
 ```bash
-# 1) 创建项目：在父目录执行，生成 myservice/myservice/
+# 1) 创建项目：在项目根目录执行，生成 myservice/myservice/
 mkdir myservice && cd myservice
 swiftapi new project myservice --path .
 
@@ -113,7 +113,7 @@ swiftapi new resource order --project myservice
 cd myservice
 swiftapi db revision --models myservice.models -m "add order" --dir migrations
 swiftapi db upgrade --dir migrations
-pytest resources/order/test_api.py -q
+pytest resources/order/test_api.py -q    # 需先 pip install pytest
 ```
 
 生成器产出 `model / schemas / service / router / test_api` 五件套（默认带分页、软删、乐观锁、
