@@ -154,6 +154,10 @@ def type_sql_for(column: ColumnSpec, dialect: Dialect) -> str:
         return column.type_sql
     if key.startswith("raw:"):
         return key[4:]
+    if key == "timestamp_tz" and dialect.name == "mysql":
+        from sqlalchemy.dialects.mysql import DATETIME
+
+        return str(DATETIME(fsp=6).compile(dialect=dialect))
     type_ = _type_from_key(key)
     if type_ is None:
         return column.type_sql

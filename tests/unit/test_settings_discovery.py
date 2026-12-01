@@ -68,7 +68,8 @@ def test_source_info_is_recorded(tmp_path: Path, monkeypatch) -> None:
 
     described = describe_database(settings)
     assert described.startswith("sqlite ")
-    assert (project / "found.db").resolve().as_posix() in described
+    described_path = Path(described.split(" ", 1)[1])
+    assert described_path.resolve() == (project / "found.db").resolve()
 
 
 def test_cli_config_show_reports_source(tmp_path: Path) -> None:

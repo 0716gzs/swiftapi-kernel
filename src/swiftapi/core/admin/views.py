@@ -669,6 +669,9 @@ def _form_field_names(item: AdminModel, *, for_create: bool = False) -> list[str
         if column is None:
             # 表单里出现模型没有的列（如只读展示字段）时跳过，避免脏写入
             continue
+        if name == "tenant_id":
+            # 租户列由框架按当前请求补，表单既不给看也不给改
+            continue
         if column.primary_key and (not for_create or _column_generated(column)):
             # 编辑不允许改主键；新建只在主键需要人工填写时展示
             continue
@@ -1540,10 +1543,11 @@ def build_admin_router(
         form = await _form(request, identity)
         parsed_id = _parse_pk(item, obj_id)
 
+        writable = set(_form_field_names(item))
         payload = {
             key: value
             for key, value in form.items()
-            if key != "csrf" and value != "" and key in item.form_schema.model_fields
+            if key != "csrf" and value != "" and key in writable
         }
         try:
             data = item.form_schema.model_validate(payload)

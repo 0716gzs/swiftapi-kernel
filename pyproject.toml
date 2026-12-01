@@ -67,6 +67,7 @@ ci = [
   "pip-audit>=2.7",
   "redis>=5.0",
   "aio-pika>=9.4",
+  "asyncpg>=0.30",
 ]
 dev = [
   "uvicorn[standard]>=0.32",

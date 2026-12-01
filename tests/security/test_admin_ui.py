@@ -183,6 +183,14 @@ async def test_create_requires_csrf(client: httpx.AsyncClient) -> None:
     assert response.status_code == 403
 
 
+async def test_list_rows_are_clickable_for_detail(client: httpx.AsyncClient) -> None:
+    await _login(client)
+    listing = await client.get(f"{ADMIN_PATH}/notes")
+    assert f"data-href='{ADMIN_PATH}/notes/" in listing.text
+    script = await client.get(f"{ADMIN_PATH}/static/admin.js")
+    assert "data-href" in script.text
+
+
 async def test_detail_page_edits_record(client: httpx.AsyncClient) -> None:
     await _login(client)
     listing = await client.get(f"{ADMIN_PATH}/notes")
