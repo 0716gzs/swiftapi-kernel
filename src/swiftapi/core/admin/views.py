@@ -26,7 +26,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import Text, func, or_, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 
 from swiftapi.config.settings import Settings
 from swiftapi.core.admin.accounts import (
@@ -235,6 +235,9 @@ td.mono,th.mono{font-family:var(--mono);font-size:11.5px}
 a.chip:hover{background:rgba(255,255,255,.75);transform:translateY(-1px)}
 @media (prefers-color-scheme:dark){.chip{background:rgba(255,255,255,.07)}a.chip:hover{background:rgba(255,255,255,.14)}}
 .chip.muted{color:var(--muted)}
+a.chip.primary{color:#fff;font-weight:600;background:linear-gradient(180deg,#3d9bff,#0a7cff);border-color:rgba(255,255,255,.35);box-shadow:0 10px 22px -14px rgba(10,124,255,.9),inset 0 1px 0 rgba(255,255,255,.45)}
+a.chip.primary:hover{color:#fff;background:linear-gradient(180deg,#3d9bff,#0a7cff);filter:brightness(1.05)}
+tbody tr[data-href]{cursor:pointer}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .toolbar form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
@@ -347,6 +350,16 @@ _JS_BODY = """
 (() => {
   const root = document.documentElement;
   root.classList.add('has-js');
+  // 列表整行可点：点行进入详情（可编辑），但行内按钮/链接/勾选框保持原行为
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const row = target.closest('tr[data-href]');
+    if (!row) return;
+    if (target.closest('a,button,input,select,textarea,label,form')) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    window.location.href = row.dataset.href;
+  });
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   document.querySelectorAll('.side,.card,.panel,.top,.login-card').forEach((surface) => {
     let frame = 0;
@@ -566,8 +579,15 @@ def _login_url(settings: Settings, next_path: str) -> str:
     return f"{base}/login?{urlencode({'next': next_path})}"
 
 
-def _page_query(request: Request, **overrides: object) -> str:
+def _page_query(request: Request, *, drop: tuple[str, ...] = (), **overrides: object) -> str:
+    """在保留当前查询参数的基础上覆盖/删除参数（翻页、排序、列模式共用）。
+
+    `drop` 用来真正移除参数：只把覆盖值传 `None` 是不够的（旧值仍在
+    `request.query_params` 里），"显示全部列 → 仅看注册字段"曾经因此切不回去。
+    """
     params = dict(request.query_params)
+    for key in drop:
+        params.pop(key, None)
     params.update({key: str(value) for key, value in overrides.items() if value is not None})
     params = {key: value for key, value in params.items() if value not in (None, "")}
     return urlencode(params)
@@ -615,6 +635,99 @@ def _field_names(item: AdminModel, *, all_columns: bool = False) -> list[str]:
         return columns
     known = set(columns)
     return [field for field in item.list_fields if field in known] or columns
+
+
+def _column_generated(column: Any) -> bool:
+    """主键是否由 ORM/数据库生成（UUID 默认值、自增整型等）。
+
+    新建表单要跳过这类主键；而字符串主键（如 `code`）必须让用户填写。
+    """
+    if column.default is not None or column.server_default is not None:
+        return True
+    if not column.primary_key:
+        return False
+    try:
+        return column.type.python_type is int
+    except (AttributeError, NotImplementedError):
+        return False
+
+
+def _form_schema(item: AdminModel, *, for_create: bool = False) -> Any | None:
+    """编辑用 `form_schema`；新建优先 `create_schema`，未配置时回退到 `form_schema`。"""
+    return item.create_form_schema if for_create else item.form_schema
+
+
+def _form_field_names(item: AdminModel, *, for_create: bool = False) -> list[str]:
+    """表单字段白名单：来自注册的 schema，再按主键规则裁剪。"""
+    schema = _form_schema(item, for_create=for_create)
+    if schema is None:
+        return []
+    columns = {column.name: column for column in _columns(item)}
+    names: list[str] = []
+    for name in schema.model_fields:
+        column = columns.get(name)
+        if column is None:
+            # 表单里出现模型没有的列（如只读展示字段）时跳过，避免脏写入
+            continue
+        if column.primary_key and (not for_create or _column_generated(column)):
+            # 编辑不允许改主键；新建只在主键需要人工填写时展示
+            continue
+        names.append(name)
+    return names
+
+
+def _input_raw(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _form_inputs(
+    item: AdminModel,
+    values: dict[str, Any],
+    names: list[str],
+    *,
+    for_create: bool = False,
+) -> str:
+    """把 Pydantic 字段 + ORM 列类型映射成原生控件（新建/编辑共用）。"""
+    schema = _form_schema(item, for_create=for_create)
+    columns = {column.name: column for column in _columns(item)}
+    inputs = ""
+    for name in names:
+        column = columns.get(name)
+        raw = _input_raw(values.get(name))
+        required = (
+            " required" if schema is not None and schema.model_fields[name].is_required() else ""
+        )
+        label = _esc(name)
+        attrs = f"id='{_esc(name)}' name='{_esc(name)}'{required}"
+        type_name = str(column.type).upper() if column is not None else ""
+        if column is not None and isinstance(column.type, Text):
+            inputs += (
+                f"<div class='field'><label for='{_esc(name)}'>{label}</label>"
+                f"<textarea {attrs}>{_esc(raw)}</textarea></div>"
+            )
+        elif "BOOL" in type_name:
+            current = raw.lower()
+            options = (
+                "<option value=''>—</option>" if column is not None and column.nullable else ""
+            )
+            for option_value, option_label in (("true", "是"), ("false", "否")):
+                selected = " selected" if current == option_value else ""
+                options += f"<option value='{option_value}'{selected}>{option_label}</option>"
+            inputs += (
+                f"<div class='field'><label for='{_esc(name)}'>{label}</label>"
+                f"<select {attrs}>{options}</select></div>"
+            )
+        else:
+            numeric = any(token in type_name for token in ("INT", "NUMERIC", "FLOAT", "REAL"))
+            inputs += (
+                f"<div class='field'><label for='{_esc(name)}'>{label}</label>"
+                f"<input {attrs} type='{'number' if numeric else 'text'}' value='{_esc(raw)}'></div>"
+            )
+    return inputs
 
 
 def _pk_column(item: AdminModel) -> Any | None:
@@ -1090,6 +1203,7 @@ def build_admin_router(
         offset: Annotated[int, Query(0)] = 0,
         cols: Annotated[str | None, Query()] = None,
         schema: Annotated[int, Query(0)] = 0,
+        new: Annotated[int, Query(0)] = 0,
     ) -> Response:
         identity = await _guard(request, uow)
         if isinstance(identity, Response):
@@ -1099,9 +1213,26 @@ def build_admin_router(
             raise NotFound(f"未注册的后台模型: {slug}")
         if schema:
             return _html(_schema_page(settings, registry, identity, item))
+        can_create = (
+            item.can_create
+            and item.create_form_schema is not None
+            and "admin:create" in identity.permissions
+        )
+        if new:
+            if not can_create:
+                return _html(
+                    _plain_page(
+                        "没有权限",
+                        "<h2>该模型不允许新增</h2>"
+                        f"<p><a href='{base}/{_esc(slug)}'>返回列表</a></p>",
+                    ),
+                    status=403,
+                )
+            return _html(_create_page(settings, registry, identity, item))
 
         all_columns = cols == "all"
         fields = _field_names(item, all_columns=all_columns)
+        registered_fields = _field_names(item, all_columns=False)
         columns = {column.name: column for column in _columns(item)}
         limit = page_size
         offset = max(offset, 0)
@@ -1133,6 +1264,7 @@ def build_admin_router(
                 f"<th><a href='{link}'>{_esc(field)}{arrow}</a>"
                 f"<div class='muted' style='font-weight:400'>{kind}</div></th>"
             )
+        header += "<th>操作</th>"
 
         body_rows = ""
         for row in rows:
@@ -1155,9 +1287,12 @@ def build_admin_router(
                 if can_bulk
                 else ""
             )
-            body_rows += f"<tr>{checkbox}{cells}</tr>"
+            row_href = f"{base}/{_esc(slug)}/{_esc(_pk_value(item, row))}"
+            action = f"<td><a class='chip' href='{row_href}'>详情</a></td>"
+            body_rows += f"<tr data-href='{row_href}'>{checkbox}{cells}{action}</tr>"
         if not body_rows:
-            body_rows = f"<tr><td colspan='{len(fields) + (1 if can_bulk else 0)}' class='empty'>没有数据</td></tr>"
+            colspan = len(fields) + (1 if can_bulk else 0) + 1
+            body_rows = f"<tr><td colspan='{colspan}' class='empty'>没有数据</td></tr>"
 
         tenant = current_tenant()
         chips = (
@@ -1168,8 +1303,8 @@ def build_admin_router(
             f"<span class='chip'>租户 {_esc(tenant.slug if tenant else '未启用')}</span></div>"
         )
 
-        export_url = (
-            f"{base}/{slug}/export.csv?{_page_query(request, cols='all' if all_columns else None)}"
+        export_url = f"{base}/{slug}/export.csv?" + _page_query(
+            request, drop=("cols",), **({"cols": "all"} if all_columns else {})
         )
         bulk_form = ""
         if can_bulk:
@@ -1181,18 +1316,36 @@ def build_admin_router(
         else:
             footer_button = ""
 
+        if len(registered_fields) < len(columns):
+            if all_columns:
+                toggle_href = f"{base}/{_esc(slug)}?{_page_query(request, drop=('cols',))}"
+                toggle_label = "仅看注册字段"
+            else:
+                toggle_href = (
+                    f"{base}/{_esc(slug)}?{_page_query(request, drop=('cols',), cols='all')}"
+                )
+                toggle_label = "显示全部列"
+            toggle_chip = f"<a class='chip' href='{toggle_href}'>{toggle_label}</a>"
+        else:
+            toggle_chip = ""
+
+        create_chip = (
+            f"<a class='chip primary' href='{base}/{_esc(slug)}?new=1'>＋ 新增</a>"
+            if can_create
+            else ""
+        )
+
         toolbar = (
             "<div class='toolbar'>"
-            f"<form method='get' action='{base}/{_esc(slug)}'>"
-            f"<input name='q' value='{_esc(q or '')}' placeholder='搜索'>"
+            + create_chip
+            + f"<form method='get' action='{base}/{_esc(slug)}'>"
+            + ("<input type='hidden' name='cols' value='all'>" if all_columns else "")
+            + f"<input name='q' value='{_esc(q or '')}' placeholder='搜索'>"
             "<button type='submit' class='ghost'>搜索</button>"
             + (f"<a class='chip' href='{base}/{_esc(slug)}'>清除</a>" if q else "")
             + "</form>"
             f"<a class='chip' href='{base}/{_esc(slug)}?schema=1'>表结构</a>"
-            f"<a class='chip' href='{export_url}'>导出 CSV</a>"
-            f"<a class='chip' href='{base}/{_esc(slug)}?{_page_query(request, cols='all' if not all_columns else None)}'>"
-            f"{'仅看注册字段' if all_columns else '显示全部列'}</a>"
-            "</div>"
+            f"<a class='chip' href='{export_url}'>导出 CSV</a>" + toggle_chip + "</div>"
         )
 
         pager = (
@@ -1231,6 +1384,77 @@ def build_admin_router(
             notice=request.query_params.get("saved") or "",
         )
         return _html(page)
+
+    @router.post(f"{base}/{{slug}}", include_in_schema=False)
+    async def create(
+        request: Request,
+        slug: str,
+        uow: Annotated[UnitOfWork, Depends("uow")],
+    ) -> Response:
+        identity = await _guard(request, uow, "admin:create")
+        if isinstance(identity, Response):
+            return identity
+        item = registry.get(slug)
+        if item is None:
+            raise NotFound(f"未注册的后台模型: {slug}")
+        create_schema = item.create_form_schema
+        if not item.can_create or create_schema is None:
+            raise PermissionDenied("该模型不允许后台新增")
+        form = await _form(request, identity)
+
+        writable = set(_form_field_names(item, for_create=True))
+        payload = {
+            key: value
+            for key, value in form.items()
+            if key != "csrf" and value != "" and key in writable
+        }
+        try:
+            data = create_schema.model_validate(payload)
+        except ValidationError as exc:
+            message = "；".join(
+                f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors()
+            )
+            page = _create_page(settings, registry, identity, item, values=form, error=message)
+            return _html(page, status=422)
+
+        values = {
+            key: value
+            for key, value in data.model_dump(exclude_unset=True).items()
+            if key != "tenant_id"
+        }
+        tenant = current_tenant()
+        if tenant is not None and _tenant_scoped(item.model):
+            # 与列表/详情同一套租户口径：后台新增必须落在当前请求的租户下
+            values["tenant_id"] = tenant.id
+
+        try:
+            async with uow:
+                row = item.model(**values)
+                uow.session.add(row)
+                await uow.session.flush()
+                pk = _pk_value(item, row)
+                after = {key: getattr(row, key, None) for key in values}
+                await record(
+                    uow.session,
+                    actor_id=str(identity.subject),
+                    action="create",
+                    model=slug,
+                    object_id=str(pk),
+                    changes=diff_changes({}, after),
+                    trace_id=request.state.get("trace_id"),
+                )
+        except (IntegrityError, DataError):
+            page = _create_page(
+                settings,
+                registry,
+                identity,
+                item,
+                values=form,
+                error="写入失败：唯一键冲突或必填列缺失，请检查数据库约束",
+            )
+            return _html(page, status=422)
+
+        return _redirect(f"{base}/{slug}/{quote(str(pk))}?saved=1")
 
     @router.get(f"{base}/{{slug}}/export.csv", include_in_schema=False)
     async def export_csv(
@@ -1971,6 +2195,54 @@ def _schema_page(
     )
 
 
+def _create_page(
+    settings: Settings,
+    registry: AdminRegistry,
+    identity: AdminIdentity,
+    item: AdminModel,
+    *,
+    values: dict[str, str] | None = None,
+    error: str = "",
+) -> str:
+    """新增记录：字段白名单来自 `create_schema`（或回退的 `form_schema`）。"""
+    base = settings.admin.path
+    names = _form_field_names(item, for_create=True)
+    inputs = _form_inputs(item, dict(values or {}), names, for_create=True)
+    if names:
+        form_body = (
+            f"<form method='post' action='{base}/{_esc(item.slug)}'>"
+            f"<input type='hidden' name='csrf' value='{issue_csrf(settings, str(identity.subject))}'>"
+            f"<div class='form-grid'>{inputs}</div>"
+            "<div class='actions'><button type='submit'>创建</button>"
+            f"<a class='chip' href='{base}/{_esc(item.slug)}'>取消</a></div></form>"
+        )
+    else:
+        form_body = (
+            "<p class='muted'>该模型没有可创建字段（`create_schema` / `form_schema` 为空或只包含主键）。</p>"
+            f"<div class='actions'><a class='chip' href='{base}/{_esc(item.slug)}'>返回列表</a></div>"
+        )
+    body = (
+        f"<div class='actions' style='margin-top:0'>"
+        f"<a class='chip' href='{base}/{_esc(item.slug)}'>← 返回列表</a>"
+        f"<span class='chip'>表 {_esc(item.table_name)}</span>"
+        f"<span class='chip'>可填字段 {len(names)}</span></div>"
+        "<div class='panel'><h2>新增记录</h2>"
+        + (f"<div class='notice err'>{_esc(error)}</div>" if error else "")
+        + form_body
+        + "<p class='muted'>字段白名单来自该模型注册的 `create_schema`（未配置时用 `form_schema`）；"
+        "主键（自增/UUID 默认值）、租户列与时间戳由框架负责。</p></div>"
+    )
+    return _layout(
+        settings,
+        registry,
+        identity,
+        title=f"{item.label} · 新增",
+        subtitle=item.table_name,
+        body=body,
+        active=item.slug,
+    )
+
+
 def _detail_page(
     settings: Settings,
     registry: AdminRegistry,
@@ -1985,32 +2257,13 @@ def _detail_page(
     base = settings.admin.path
     obj_id = _pk_value(item, row)
     columns = _columns(item)
-    column_map = {column.name: column for column in columns}
 
-    pk_names = {column.name for column in columns if column.primary_key}
-    schema_fields = item.form_schema.model_fields if item.form_schema is not None else {}
-    field_names = [name for name in schema_fields if name not in pk_names]
-    inputs = ""
-    for name in field_names:
-        column = column_map.get(name)
-        value = getattr(row, name, "")
-        raw = "" if value is None else str(value)
-        label = f"{name}"
-        if column is not None and isinstance(column.type, Text):
-            inputs += (
-                f"<div class='field'><label for='{_esc(name)}'>{_esc(label)}</label>"
-                f"<textarea id='{_esc(name)}' name='{_esc(name)}'>{_esc(raw)}</textarea></div>"
-            )
-        else:
-            input_type = (
-                "number" if column is not None and "INT" in str(column.type).upper() else "text"
-            )
-            inputs += (
-                f"<div class='field'><label for='{_esc(name)}'>{_esc(label)}</label>"
-                f"<input id='{_esc(name)}' name='{_esc(name)}' type='{input_type}' value='{_esc(raw)}'></div>"
-            )
+    field_names = _form_field_names(item)
+    inputs = _form_inputs(
+        item, {name: getattr(row, name, None) for name in field_names}, field_names
+    )
     edit_form = ""
-    if item.can_edit and "admin:edit" in identity.permissions:
+    if field_names and item.can_edit and "admin:edit" in identity.permissions:
         edit_form = (
             "<div class='panel'><h2>编辑</h2>"
             + (f"<div class='notice err'>{_esc(error)}</div>" if error else "")

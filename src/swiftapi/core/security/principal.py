@@ -18,6 +18,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "users:read",
             "users:write",
             "admin:view",
+            "admin:create",
             "admin:edit",
             "admin:export",
             "admin:manage",

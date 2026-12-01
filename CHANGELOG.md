@@ -46,3 +46,11 @@
 - 安全门禁：`bandit -ll` + `pip-audit`（CI security job / `make audit`）；
 - 发布工程：`release.yml`（Trusted Publishing）、`SECURITY.md`、`RELEASING.md`、
   CI 覆盖 Ubuntu/macOS/Windows + Python 3.12/3.13 + wheel/sdist 干净安装。
+
+### 后台（本版本修复）
+
+- 修复模型列表「显示全部列 / 仅看注册字段」切换后切不回来（`cols=all` 参数没被移除）；
+- 模型列表新增「＋ 新增」：按 `create_schema`（未配置回退 `form_schema`）字段白名单渲染表单并校验，
+  写入审计、租户隔离、自增/UUID 主键交由框架生成；新增 `admin:create` 权限（管理员/运营默认拥有）；
+- 列表整行可点击进入详情，详情页用同一套表单映射（布尔下拉、数值输入、多行文本）编辑并落审计；
+- 审计 diff 统一 JSON 序列化（UUID / 时间 / 枚举 / Decimal），修复新增租户模型时审计写入 500。

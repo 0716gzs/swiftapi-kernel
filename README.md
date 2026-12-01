@@ -488,6 +488,7 @@ response = await client.request("POST", "/charges", json=payload)  # 非幂等�
   - 账号体系：`platform.admin_user`（scrypt 口令、角色 admin/运营/只读、失败锁定、Cookie 会话）；
   - 模型注册即用：注册进 `app.state.admin_registry` 后，左侧导航自动出现该模型，
     右侧列表直接读数据库真实数据（列名/类型/主键从 ORM 元数据推导，支持 UUID/int/str 主键）；
+  - 列表页「＋ 新增」按 `form_schema` 字段白名单建记录；点行进入详情编辑，保存落审计；
   - 写操作落 `platform.admin_audit`（before/after diff + 哈希链），登录/失败登录/登出也记审计；
   - `/admin/monitor` 健康检查 + RED 指标 + 数据库探活；`/admin/logs` 查看落盘日志。
 

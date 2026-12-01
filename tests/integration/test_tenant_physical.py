@@ -134,6 +134,7 @@ async def test_schema_strategy_on_postgresql(tmp_path: Path) -> None:
     adapter = get_adapter("postgresql")
     async with main.engine.begin() as connection:
         await connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await connection.execute(text('DROP TABLE IF EXISTS public.tenant_ticket CASCADE'))
         await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
 
     base = introspect(BaseModel.metadata, adapter)

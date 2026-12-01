@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from mall import models  # noqa: F401 - 导入即注册全部 ORM 模型
 from mall.apps.catalog.model.product import Product
-from mall.apps.catalog.schema.product import ProductAdminUpdate
+from mall.apps.catalog.schema.product import ProductAdminUpdate, ProductCreate
 from mall.apps.sales.model.order import Order, OrderEvent, OrderItem
 from mall.apps.sales.schema.order import OrderAdminUpdate
 from mall.events import register_consumer
@@ -38,6 +38,7 @@ def _register_roles() -> None:
             "sales:manage",
             # 后台自身的权限，缺了会导致 /admin 403
             "admin:view",
+            "admin:create",
             "admin:edit",
             "admin:export",
             "admin:manage",
@@ -56,6 +57,7 @@ def _register_admin_models(app: App) -> None:
             slug="products",
             model=Product,
             form_schema=ProductAdminUpdate,
+            create_schema=ProductCreate,
             list_fields=("id", "sku", "name", "price_cents", "stock", "status"),
             search_field="name",
             title="商品",
@@ -66,6 +68,7 @@ def _register_admin_models(app: App) -> None:
             slug="orders",
             model=Order,
             form_schema=OrderAdminUpdate,
+            can_create=False,  # 订单必须走业务下单接口（价格/库存/订单号由服务端生成）
             list_fields=(
                 "id",
                 "order_no",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 
@@ -20,6 +22,12 @@ from tests.security.test_admin_login import (
 )
 
 
+def _href(html: str, label: str) -> str:
+    matched = re.search(rf"href='([^']+)'[^>]*>{re.escape(label)}</a>", html)
+    assert matched is not None, f"未找到链接: {label}"
+    return matched.group(1)
+
+
 @pytest.fixture()
 async def app(tmp_path):
     application = build_app(_settings(tmp_path), include_builtin_modules=False)
@@ -27,6 +35,15 @@ async def app(tmp_path):
     registry.register(AdminModel(slug="notes", model=Note, form_schema=NoteForm, title="便签"))
     registry.register(
         AdminModel(slug="tags", model=Tag, form_schema=TagForm, list_fields=("code",), title="标签")
+    )
+    registry.register(
+        AdminModel(
+            slug="notes-compact",
+            model=Note,
+            form_schema=NoteForm,
+            list_fields=("id", "title"),
+            title="便签（精简）",
+        )
     )
     application.state.tenant_catalog.register("beta")
     await _seed(application)
@@ -100,3 +117,89 @@ async def test_logout_requires_post_with_csrf(client: httpx.AsyncClient) -> None
     assert response.status_code in {302, 303}
     after = await client.get(f"{ADMIN_PATH}/notes")
     assert after.status_code in {302, 303}
+
+
+async def test_columns_toggle_can_switch_back(client: httpx.AsyncClient) -> None:
+    """「显示全部列」→「仅看注册字段」必须能切回来（曾经 cols=all 参数删不掉）。"""
+    await _login(client)
+    listing = await client.get(f"{ADMIN_PATH}/notes-compact")
+    assert listing.status_code == 200
+    assert "显示全部列" in listing.text
+    assert "tenant_id" not in listing.text
+
+    all_href = _href(listing.text, "显示全部列")
+    assert "cols=all" in all_href
+    all_view = await client.get(all_href)
+    assert all_view.status_code == 200
+    assert "tenant_id" in all_view.text, "全部列模式必须包含物理列"
+
+    back_href = _href(all_view.text, "仅看注册字段")
+    assert "cols=" not in back_href, f"切换链接不应残留 cols 参数: {back_href}"
+    back = await client.get(back_href)
+    assert back.status_code == 200
+    assert "显示全部列" in back.text
+    assert "tenant_id" not in back.text, "切回后应只展示注册字段"
+
+
+async def test_create_record_from_list_page(client: httpx.AsyncClient) -> None:
+    await _login(client)
+    listing = await client.get(f"{ADMIN_PATH}/notes")
+    assert listing.status_code == 200
+    assert _href(listing.text, "＋ 新增").endswith(f"{ADMIN_PATH}/notes?new=1")
+
+    form_page = await client.get(f"{ADMIN_PATH}/notes?new=1")
+    assert form_page.status_code == 200
+    assert "新增记录" in form_page.text
+    response = await client.post(
+        f"{ADMIN_PATH}/notes",
+        data={"csrf": _csrf(form_page.text), "title": "后台新建便签"},
+    )
+    assert response.status_code in {302, 303}
+    location = response.headers["location"]
+    assert location.startswith(f"{ADMIN_PATH}/notes/")
+
+    detail = await client.get(location)
+    assert detail.status_code == 200
+    assert "后台新建便签" in detail.text
+
+    listing = await client.get(f"{ADMIN_PATH}/notes")
+    assert "后台新建便签" in listing.text, "新记录应落在当前租户并在列表可见"
+
+    audit = await client.get(f"{ADMIN_PATH}/audit")
+    assert "create" in audit.text
+
+
+async def test_create_validates_form_schema(client: httpx.AsyncClient) -> None:
+    await _login(client)
+    form_page = await client.get(f"{ADMIN_PATH}/notes?new=1")
+    response = await client.post(f"{ADMIN_PATH}/notes", data={"csrf": _csrf(form_page.text)})
+    assert response.status_code == 422
+    assert "title" in response.text
+
+
+async def test_create_requires_csrf(client: httpx.AsyncClient) -> None:
+    await _login(client)
+    response = await client.post(f"{ADMIN_PATH}/notes", data={"title": "无 CSRF"})
+    assert response.status_code == 403
+
+
+async def test_detail_page_edits_record(client: httpx.AsyncClient) -> None:
+    await _login(client)
+    listing = await client.get(f"{ADMIN_PATH}/notes")
+    detail_href = re.search(rf"href='({ADMIN_PATH}/notes/[0-9a-f-]{{36}})'", listing.text)
+    assert detail_href is not None
+    detail = await client.get(detail_href.group(1))
+    assert detail.status_code == 200
+    assert "编辑" in detail.text
+
+    response = await client.post(
+        detail_href.group(1),
+        data={"csrf": _csrf(detail.text), "title": "已修改标题"},
+    )
+    assert response.status_code in {302, 303}
+    saved = await client.get(response.headers["location"])
+    assert "已修改标题" in saved.text
+    assert "已保存" in saved.text
+
+    audit = await client.get(f"{ADMIN_PATH}/audit")
+    assert "update" in audit.text

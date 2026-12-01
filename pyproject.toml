@@ -65,6 +65,8 @@ ci = [
   "import-linter>=2.1",
   "bandit>=1.7",
   "pip-audit>=2.7",
+  "redis>=5.0",
+  "aio-pika>=9.4",
 ]
 dev = [
   "uvicorn[standard]>=0.32",
@@ -82,6 +84,8 @@ dev = [
   "import-linter>=2.1",
   "bandit>=1.7",
   "pip-audit>=2.7",
+  "redis>=5.0",
+  "aio-pika>=9.4",
 ]
 
 

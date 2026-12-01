@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time
+from decimal import Decimal
+from enum import Enum
 from typing import Any
 from uuid import UUID
 
@@ -45,12 +47,29 @@ class AdminAudit(BaseModel):
     __table_args__ = (Index("uq_admin_audit_seq", "seq", unique=True),)
 
 
+def _jsonable(value: Any) -> Any:
+    """把 diff 值收敛成 JSON 可序列化类型（UUID/时间/枚举/Decimal 等）。"""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (UUID, datetime, date, time, Decimal)):
+        return str(value)
+    if isinstance(value, Enum):
+        return _jsonable(value.value)
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, bytes):
+        return value.hex()
+    return str(value)
+
+
 def diff_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     changes: dict[str, Any] = {}
     for key, new_value in after.items():
         old_value = before.get(key)
         if str(old_value) != str(new_value):
-            changes[key] = {"before": old_value, "after": new_value}
+            changes[key] = {"before": _jsonable(old_value), "after": _jsonable(new_value)}
     return changes
 
 

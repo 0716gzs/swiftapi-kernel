@@ -13,14 +13,21 @@ class AdminModel:
     slug: str
     model: type[Any]
     form_schema: type[PydanticModel] | None
+    # 新建用的字段白名单；不配置时复用 form_schema（只读字段/运营字段可以分开）
+    create_schema: type[PydanticModel] | None = None
     list_fields: tuple[str, ...] = ()  # 空 = 展示模型的全部列
     search_field: str | None = None
+    can_create: bool = True
     can_edit: bool = True
     title: str | None = None
 
     @property
     def label(self) -> str:
         return self.title or self.slug
+
+    @property
+    def create_form_schema(self) -> type[PydanticModel] | None:
+        return self.create_schema or self.form_schema
 
     @property
     def table_name(self) -> str:

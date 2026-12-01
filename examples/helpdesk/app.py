@@ -10,7 +10,7 @@ from examples.helpdesk.api import router as tickets_router
 from examples.helpdesk.endpoints import load_routers
 from examples.helpdesk.events import register_consumer
 from examples.helpdesk.models import Comment, Ticket
-from examples.helpdesk.schemas import CommentUpdate, TicketUpdate
+from examples.helpdesk.schemas import CommentUpdate, TicketCreate, TicketUpdate
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings, load_settings
 from swiftapi.core.admin.registry import AdminModel
@@ -47,6 +47,7 @@ def create_app(settings: Settings | None = None) -> App:
                 slug="tickets",
                 model=Ticket,
                 form_schema=TicketUpdate,
+                create_schema=TicketCreate,
                 list_fields=("id", "subject", "status", "priority"),
                 search_field="subject",
             )
@@ -56,6 +57,7 @@ def create_app(settings: Settings | None = None) -> App:
                 slug="comments",
                 model=Comment,
                 form_schema=CommentUpdate,
+                can_create=False,  # 评论由业务 API 写入，后台只做编辑
                 list_fields=("id", "ticket_id", "body"),
                 search_field="body",
             )

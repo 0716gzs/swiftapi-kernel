@@ -11,7 +11,7 @@ from __PROJECT__.endpoints import load_routers
 from __PROJECT__.events import register_consumer
 from __PROJECT__.models import Ticket
 from __PROJECT__.resources import load_routers as load_resource_routers
-from __PROJECT__.schemas import TicketUpdate
+from __PROJECT__.schemas import TicketCreate, TicketUpdate
 
 from swiftapi.app.factory import build_app
 from swiftapi.config.settings import Settings, load_settings
@@ -48,6 +48,7 @@ def create_app(settings: Settings | None = None) -> App:
                 slug="tickets",
                 model=Ticket,
                 form_schema=TicketUpdate,
+                create_schema=TicketCreate,
                 list_fields=("id", "subject", "status", "priority"),
                 search_field="subject",
             )

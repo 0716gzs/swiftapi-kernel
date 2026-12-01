@@ -53,9 +53,16 @@ class AdminRole(StrEnum):
 
 _ROLE_PERMISSIONS: dict[AdminRole, frozenset[str]] = {
     AdminRole.ADMIN: frozenset(
-        {"admin:view", "admin:edit", "admin:export", "admin:manage", "admin:dangerous"}
+        {
+            "admin:view",
+            "admin:create",
+            "admin:edit",
+            "admin:export",
+            "admin:manage",
+            "admin:dangerous",
+        }
     ),
-    AdminRole.OPERATOR: frozenset({"admin:view", "admin:edit", "admin:export"}),
+    AdminRole.OPERATOR: frozenset({"admin:view", "admin:create", "admin:edit", "admin:export"}),
     AdminRole.VIEWER: frozenset({"admin:view"}),
 }
 
