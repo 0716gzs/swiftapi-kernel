@@ -204,5 +204,5 @@ jobs:
           gh release create "v$V" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "v$V" \
-            --notes "PyPI: https://pypi.org/project/$NAME/$V/ · 变更见 CHANGELOG.md" \
+            --notes "PyPI: https://pypi.org/project/$NAME/$V/ · 变更见仓库提交记录与 Release Notes" \
             || echo "release 已存在，跳过"

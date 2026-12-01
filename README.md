@@ -168,11 +168,13 @@ CI 矩阵：Ubuntu / macOS / Windows × Python 3.12，Python 3.13 兼容性，SQ
 
 ## 文档
 
-- 完整使用规范、硬性规则、能力说明与实测数据：本地 `docs/使用注意文档.md`（不随仓库分发）
-- 发布流程：[RELEASING.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/RELEASING.md)（公开速查）/ 本地 `docs/发布文档.md`（详细版）
-- 开发约定（面向贡献者与 AI 代理）：[AGENTS.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/AGENTS.md)
-- 安全策略：[SECURITY.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/SECURITY.md)
-- 变更记录：[CHANGELOG.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/CHANGELOG.md)
+> 以下文档在本地维护，不随公开仓库分发（`.gitignore` 已忽略 `docs/`）。
+
+- 完整使用规范、硬性规则、能力说明与实测数据：`docs/使用注意文档.md`
+- 发布流程（详细版）：`docs/发布文档.md`
+- 安全策略：`docs/安全策略.md`
+- 变更记录：`docs/变更记录.md`
+- 开发约定（面向贡献者与 AI 代理）：`AGENTS.md`
 
 ## License
 

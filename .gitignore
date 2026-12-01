@@ -8,8 +8,12 @@ dist/
 .venv/
 venv/
 
-# ---- 本地文档（架构设计/内部笔记，不随仓库分发） ----
+# ---- 本地文档与代理说明（架构设计/发布/安全/变更记录，不随仓库分发） ----
 /docs/
+/AGENTS.md
+/CHANGELOG.md
+/RELEASING.md
+/SECURITY.md
 
 # ---- 账号凭据：绝不允许进版本库 ----
 .account.txt

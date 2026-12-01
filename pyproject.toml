@@ -102,7 +102,7 @@ Homepage = "https://github.com/0716gzs/swiftapi-kernel"
 Documentation = "https://github.com/0716gzs/swiftapi-kernel#readme"
 Repository = "https://github.com/0716gzs/swiftapi-kernel"
 Issues = "https://github.com/0716gzs/swiftapi-kernel/issues"
-Changelog = "https://github.com/0716gzs/swiftapi-kernel/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/0716gzs/swiftapi-kernel/releases"
 
 [project.scripts]
 swiftapi = "swiftapi.cli.main:main"
@@ -123,9 +123,6 @@ only-include = [
   "examples",
   "services/mall",
   "README.md",
-  "CHANGELOG.md",
-  "SECURITY.md",
-  "RELEASING.md",
   "LICENSE",
   "pyproject.toml",
 ]
