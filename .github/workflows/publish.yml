@@ -1,8 +1,9 @@
 name: publish
 
-# 触发条件：main 分支上"版本号文件"发生变化即发布。
-# 版本号单一来源 = src/swiftapi/version.py 的 __version__（pyproject 用 hatch 从它读）。
-# 因此你的发布流程只有两步：改代码 → 改版本号 → push。
+# 触发条件：main 分支上「版本号文件」或 pyproject 发生变化即进入发布判定。
+# 版本号单一来源 = src/swiftapi/version.py 的 __version__（pyproject 用 hatch 从它读）；
+# 发行名 = pyproject.toml 的 name（本工作流运行时读取，改名不用改 CI）。
+# 你的发布流程只有两步：改代码 → 改版本号 → push。
 on:
   push:
     branches: [main]
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "忽略「版本号未变化」校验，强制尝试发布"
+        description: "忽略「版本号已存在」校验，强制尝试发布"
         type: boolean
         default: false
 
@@ -24,11 +25,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # ── 1. 判断这次提交是否需要发布 ────────────────────────────────
+  # ── 1. 判定：这个版本要不要发 ──────────────────────────────────
   version:
     name: detect version
     runs-on: ubuntu-latest
     outputs:
+      name: ${{ steps.v.outputs.name }}
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
       reason: ${{ steps.v.outputs.reason }}
@@ -37,53 +39,51 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: read version & check PyPI
+      - name: read name & version, check PyPI
         id: v
         env:
           FORCE: ${{ inputs.force || 'false' }}
-          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
-          version=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' src/swiftapi/version.py \
-                    | sed -E 's/.*"([^"]+)".*/\1/' | head -1)
-          [ -n "$version" ] || { echo "::error::无法从 src/swiftapi/version.py 解析 __version__"; exit 1; }
-          echo "本次版本号：$version"
-
-          prev=$(git show HEAD~1:src/swiftapi/version.py 2>/dev/null \
-                 | grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' \
-                 | sed -E 's/.*"([^"]+)".*/\1/' | head -1 || true)
-          echo "上一版本号：${prev:-<无，首个提交>}"
-
-          # PyPI 上是否已经存在这个版本（存在就绝不重复上传，否则 job 会红）
-          if curl -fsS "https://pypi.org/pypi/swiftapi/json" -o /tmp/pypi.json 2>/dev/null; then
-            already=$(jq -r --arg v "$version" '.releases | has($v)' /tmp/pypi.json)
-          else
-            already=false   # 包还没发布过
-          fi
-          echo "PyPI 已存在 $version：$already"
-
+          name=$(grep -m1 -oE '^name[[:space:]]*=[[:space:]]*"[^"]+"' pyproject.toml \
+                 | sed -E 's/.*"([^"]+)".*/\1/')
+          version=$(grep -m1 -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' src/swiftapi/version.py \
+                    | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$name" ] && [ -n "$version" ] || { echo "::error::无法解析发行名或版本号"; exit 1; }
+          echo "发行名：$name"
+          echo "版本号：$version"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-          if [ "$already" = "true" ]; then
+          # PyPI 上这个版本是否已经存在（存在就不再上传，PyPI 也不允许覆盖）
+          norm=$(printf '%s' "$name" | tr '._' '--' | tr '[:upper:]' '[:lower:]')
+          if curl -fsS "https://pypi.org/pypi/$norm/json" -o /tmp/pypi.json 2>/dev/null; then
+            already=$(jq -r --arg v "$version" '.releases | has($v)' /tmp/pypi.json)
+          else
+            already=false   # 该发行名尚未在 PyPI 建档
+          fi
+          echo "PyPI 已存在 $name==$version：$already"
+
+          if [ "$already" = "true" ] && [ "$FORCE" != "true" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "reason=版本 $version 已存在于 PyPI，跳过（改版本号后才会发布）" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" != "workflow_dispatch" ] && [ "$FORCE" != "true" ] && [ "$version" = "$prev" ]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "reason=版本号未变化（$version），跳过" >> "$GITHUB_OUTPUT"
+            echo "reason=版本 $version 已存在于 PyPI，跳过（改版本号后才会再发）" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "reason=准备发布 $version" >> "$GITHUB_OUTPUT"
+            echo "reason=准备发布 $name==$version" >> "$GITHUB_OUTPUT"
           fi
 
       - name: summary
         run: |
-          echo "### 发布判定" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 版本：\`${{ steps.v.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 是否发布：\`${{ steps.v.outputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 原因：${{ steps.v.outputs.reason }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### 发布判定"
+            echo "- 发行名：\`${{ steps.v.outputs.name }}\`"
+            echo "- 版本：\`${{ steps.v.outputs.version }}\`"
+            echo "- 是否发布：\`${{ steps.v.outputs.publish }}\`"
+            echo "- 原因：${{ steps.v.outputs.reason }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  # ── 2. 发布前的门禁：单元测试必须全绿 ──────────────────────────
+  # ── 2. 发布前门禁：单元测试必须全绿 ───────────────────────────
   gate:
     name: quality gate
     needs: version
@@ -102,7 +102,7 @@ jobs:
       - name: unit tests
         run: uv run pytest tests/unit -q
 
-  # ── 3. 打包并校验产物 ─────────────────────────────────────────
+  # ── 3. 打包并校验产物 ────────────────────────────────────────
   build:
     name: build sdist & wheel
     needs: [version, gate]
@@ -123,7 +123,14 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist/
-          actual=$(ls dist/*.whl | head -1 | sed -E 's#.*/swiftapi-([^-]+)-.*#\1#')
+          actual=$(python - <<'PY'
+          import glob, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          meta = [n for n in zipfile.ZipFile(wheel).namelist() if n.endswith("METADATA")][0]
+          text = zipfile.ZipFile(wheel).read(meta).decode()
+          print(next(l.split(": ", 1)[1] for l in text.splitlines() if l.startswith("Version: ")))
+          PY
+          )
           echo "wheel 版本：$actual / 期望：$EXPECT"
           [ "$actual" = "$EXPECT" ] || { echo "::error::产物版本与 __version__ 不一致"; exit 1; }
       - uses: actions/upload-artifact@v4
@@ -132,14 +139,14 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # ── 4. 上传 PyPI（用仓库 Secret PYPI_API_TOKEN）────────────────
+  # ── 4. 上传 PyPI（Secret 优先，留空则走 Trusted Publishing）────
   publish:
     name: upload to PyPI
     needs: [version, build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/swiftapi/
+      url: https://pypi.org/project/${{ needs.version.outputs.name }}/
     permissions:
       id-token: write   # Trusted Publishing（OIDC）用；用 token 时无副作用
     steps:
@@ -154,18 +161,17 @@ jobs:
           if [ "$HAS_TOKEN" = "true" ]; then
             echo "认证方式：仓库 Secret PYPI_API_TOKEN"
           else
-            echo "::notice::未配置 PYPI_API_TOKEN，改用 Trusted Publishing（需在 PyPI 配置 pending publisher）"
+            echo "::notice::未配置 PYPI_API_TOKEN，改用 Trusted Publishing（需在 PyPI 配 pending publisher）"
           fi
       - name: publish
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          # 留空则自动走 OIDC；填了 Secret 就用 token（用户名由 action 固定为 __token__）
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist/
           print-hash: true
           skip-existing: true
 
-  # ── 5. 打 tag 并建 GitHub Release（用 GITHUB_TOKEN，不会再触发本工作流）──
+  # ── 5. 打 tag + 建 GitHub Release（GITHUB_TOKEN 不会触发本工作流）──
   tag:
     name: tag & release
     needs: [version, publish]
@@ -184,6 +190,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ needs.version.outputs.version }}
+          NAME: ${{ needs.version.outputs.name }}
         run: |
           set -euo pipefail
           if git rev-parse "v$V" >/dev/null 2>&1; then
@@ -195,5 +202,5 @@ jobs:
           gh release create "v$V" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "v$V" \
-            --notes "PyPI: https://pypi.org/project/swiftapi/$V/ · 变更见 CHANGELOG.md" \
+            --notes "PyPI: https://pypi.org/project/$NAME/$V/ · 变更见 CHANGELOG.md" \
             || echo "release 已存在，跳过"

@@ -100,7 +100,7 @@ TWINE_PASSWORD="$(sed -n 's/^token = //p' .account.txt)" \
 
 ```bash
 python -m venv /tmp/verify
-/tmp/verify/bin/pip install "swiftapi==0.1.0"
+/tmp/verify/bin/pip install "swiftapi-kernel==0.1.0"
 /tmp/verify/bin/swiftapi version
 
 cd /tmp && /tmp/verify/bin/swiftapi new project demo --path .

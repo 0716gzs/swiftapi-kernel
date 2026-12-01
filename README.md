@@ -40,17 +40,17 @@ pip -V         # 或使用 uv
 ### 第 1 步：安装内核
 
 ```bash
-pip install swiftapi          # 或：uv pip install swiftapi
+pip install swiftapi-kernel          # 或：uv pip install swiftapi-kernel
 swiftapi version              # → swiftapi 0.1.0
 ```
 
 默认依赖已包含 **SQLite 驱动 + uvicorn + httpx**，装完即可跑通全流程。按需加后端（不改代码，只改配置）：
 
 ```bash
-pip install "swiftapi[postgres]"   # asyncpg
-pip install "swiftapi[mysql]"      # asyncmy
-pip install "swiftapi[cache]"      # redis
-pip install "swiftapi[rabbitmq]"   # aio-pika
+pip install "swiftapi-kernel[postgres]"   # asyncpg
+pip install "swiftapi-kernel[mysql]"      # asyncmy
+pip install "swiftapi-kernel[cache]"      # redis
+pip install "swiftapi-kernel[rabbitmq]"   # aio-pika
 ```
 
 ### 第 2 步：用命令创建项目
@@ -240,7 +240,7 @@ swiftapi check && swiftapi run --reload --port 8000
 
 ```bash
 # 方式 A：从 PyPI 安装（默认依赖已包含 SQLite / uvicorn / httpx）
-pip install swiftapi
+pip install swiftapi-kernel
 swiftapi version
 swiftapi new project demo --path .
 ```
@@ -286,7 +286,7 @@ make test-services # 真实依赖：PG/MySQL/Redis/RabbitMQ（需本地起服务
 
 CI 矩阵：Ubuntu / macOS / Windows × Python 3.12，Python 3.13 兼容性任务，package（wheel/sdist + 干净安装）、
 security（bandit + pip-audit），以及 sqlite / postgres / mysql 三轮集成 + redis streams / rabbitmq（`.github/workflows/ci.yml`）。
-发布流程见 [RELEASING.md](https://github.com/0716gzs/SwiftAPI/blob/main/RELEASING.md)，安全报告见 [SECURITY.md](https://github.com/0716gzs/SwiftAPI/blob/main/SECURITY.md)。
+发布流程见 [RELEASING.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/RELEASING.md)，安全报告见 [SECURITY.md](https://github.com/0716gzs/swiftapi-kernel/blob/main/SECURITY.md)。
 
 ---
 
@@ -843,7 +843,7 @@ swiftapi run --port 8001                     # 或直接换端口
 
 `examples/helpdesk`（工单系统，8 文件 / ~420 行）覆盖：租户表 + 平台表、五层结构、Outbox 事件、后台、文档、迁移。
 
-完整业务服务见 [`services/mall`](https://github.com/0716gzs/SwiftAPI/tree/main/services/mall/README.md)（商品 + 订单）：服务端计价、库存防超卖、订单状态机、HTTP 幂等、乐观锁、租户隔离、Outbox 自动中继、后台与 12 个业务测试；
+完整业务服务见 [`services/mall`](https://github.com/0716gzs/swiftapi-kernel/tree/main/services/mall/README.md)（商品 + 订单）：服务端计价、库存防超卖、订单状态机、HTTP 幂等、乐观锁、租户隔离、Outbox 自动中继、后台与 12 个业务测试；
 压测基线（PG 1000 RPS 读 p95 5.35ms / 50 RPS 写 p95 8.11ms，SQLite 拐点）见
 mall-load-2026-12-01。
 

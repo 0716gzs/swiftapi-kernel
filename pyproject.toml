@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "swiftapi"
+name = "swiftapi-kernel"
 # 版本号单一来源：src/swiftapi/version.py 的 __version__
 # 改版本号只改那一处，打包 / CLI / /version / 指标自动一致
 dynamic = ["version"]
@@ -93,11 +93,11 @@ dev = [
 
 
 [project.urls]
-Homepage = "https://github.com/0716gzs/SwiftAPI"
-Documentation = "https://github.com/0716gzs/SwiftAPI#readme"
-Repository = "https://github.com/0716gzs/SwiftAPI"
-Issues = "https://github.com/0716gzs/SwiftAPI/issues"
-Changelog = "https://github.com/0716gzs/SwiftAPI/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/0716gzs/swiftapi-kernel"
+Documentation = "https://github.com/0716gzs/swiftapi-kernel#readme"
+Repository = "https://github.com/0716gzs/swiftapi-kernel"
+Issues = "https://github.com/0716gzs/swiftapi-kernel/issues"
+Changelog = "https://github.com/0716gzs/swiftapi-kernel/blob/main/CHANGELOG.md"
 
 [project.scripts]
 swiftapi = "swiftapi.cli.main:main"
