@@ -73,4 +73,6 @@ def test_new_project_cli_works_in_project_root(tmp_path) -> None:
     exported = _run(["openapi", "spec", "--out", str(spec_path)], cwd=str(project))
     assert exported.returncode == 0, exported.stdout + exported.stderr
     paths = json.loads(spec_path.read_text(encoding="utf-8"))["paths"]
-    assert "/api/v1/admin/users" in paths
+    # 后台管理（apps/admin）不进 /docs
+    assert not [path for path in paths if path.startswith("/api/v1/admin")]
+    assert "/version" in paths

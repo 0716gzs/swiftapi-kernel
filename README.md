@@ -10,7 +10,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户、Outbox、管理后台。
 
-> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.4（Beta）**，Python ≥ 3.12。
+> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.5（Beta）**，Python ≥ 3.12。
 
 ---
 
@@ -40,7 +40,7 @@
 
 ```bash
 uv tool install swiftapi-kernel    # 或：pipx install swiftapi-kernel
-swiftapi version                   # → swiftapi 0.1.4
+swiftapi version                   # → swiftapi 0.1.5
 ```
 
 习惯用 pip 也行 —— 装进已激活的虚拟环境即可：
@@ -176,6 +176,9 @@ swiftapi new endpoint assign_ticket --project myservice --method POST
 | 加单接口 | `swiftapi new endpoint <name> --project <pkg> --method POST` |
 | 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
 | 执行迁移 | `swiftapi db upgrade --dir migrations [--dry-run]` |
+| 建超级管理员 | `swiftapi createsuperadmin`（交互：用户名 / 密码 / 邮箱，两者唯一） |
+| 找回口令 | `swiftapi retrieve_pwd <email>`（邮箱校验 + 两次新密码） |
+| 删超级管理员 | `swiftapi deletesuperadmin`（用户名 + 邮箱 + yes 确认） |
 | 导出契约 | `swiftapi openapi spec --out openapi.json` |
 | 生成 TS 类型 | `swiftapi openapi ts --out clients/ts/types.ts` |
 

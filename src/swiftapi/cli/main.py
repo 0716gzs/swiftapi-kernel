@@ -28,6 +28,7 @@ from swiftapi.cli.logs import logs_app
 from swiftapi.cli.new import new_app
 from swiftapi.cli.openapi import openapi_app
 from swiftapi.cli.scaffold import scaffold_app
+from swiftapi.cli.superadmin import createsuperadmin, deletesuperadmin, retrieve_pwd
 from swiftapi.config.settings import (
     Settings,
     SettingsError,
@@ -51,6 +52,9 @@ app.add_typer(scaffold_app)
 app.add_typer(logs_app, name="logs")
 app.add_typer(audit_app, name="audit")
 app.add_typer(admin_app, name="admin")
+app.command("createsuperadmin")(createsuperadmin)
+app.command("retrieve_pwd")(retrieve_pwd)
+app.command("deletesuperadmin")(deletesuperadmin)
 
 console = Console()
 

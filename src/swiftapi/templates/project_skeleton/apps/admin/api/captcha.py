@@ -10,7 +10,7 @@ from __PROJECT__.apps.admin.service.captcha_service import issue_captcha
 router = Router(prefix="/captcha", tags=("admin",))
 
 
-@router.get("", summary="获取验证码", response_model=CaptchaOut)
+@router.get("", summary="获取验证码", response_model=CaptchaOut, include_in_schema=False)
 async def get_captcha() -> CaptchaOut:
     captcha_id, question = issue_captcha()
     return CaptchaOut(captcha_id=captcha_id, question=question)

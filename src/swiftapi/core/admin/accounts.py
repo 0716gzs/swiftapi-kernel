@@ -84,6 +84,7 @@ class AdminUser(BaseModel, TimestampMixin):
 
     id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(ShortText(64), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(ShortText(128), unique=True, index=True, nullable=True)
     password_hash: Mapped[str] = mapped_column(ShortText(255))
     role: Mapped[str] = mapped_column(ShortText(32), default=AdminRole.ADMIN.value)
     status: Mapped[str] = mapped_column(ShortText(16), default=AdminStatus.ACTIVE.value, index=True)
@@ -174,6 +175,11 @@ def normalize_username(username: str) -> str:
     return (username or "").strip()
 
 
+def normalize_email(email: str) -> str:
+    """邮箱统一小写去空格：唯一性判定不能区分大小写。"""
+    return (email or "").strip().lower()
+
+
 @dataclass(frozen=True, slots=True)
 class AuthResult:
     user: AdminUser | None = None
@@ -186,6 +192,14 @@ class AuthResult:
 
 async def get_user_by_username(session: AsyncSession, username: str) -> AdminUser | None:
     stmt = select(AdminUser).where(AdminUser.username == normalize_username(username))
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def get_user_by_email(session: AsyncSession, email: str) -> AdminUser | None:
+    normalized = normalize_email(email)
+    if not normalized:
+        return None
+    stmt = select(AdminUser).where(AdminUser.email == normalized)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
@@ -334,6 +348,7 @@ async def create_user(
     password: str,
     role: AdminRole = AdminRole.ADMIN,
     tenant_slug: str | None = None,
+    email: str | None = None,
 ) -> AdminUser:
     name = normalize_username(username)
     if not name:
@@ -345,10 +360,14 @@ async def create_user(
         raise ValueError(problem)
     if await get_user_by_username(session, name) is not None:
         raise ValueError(f"用户名已存在: {name}")
+    address = normalize_email(email or "") or None
+    if address is not None and await get_user_by_email(session, address) is not None:
+        raise ValueError(f"邮箱已被绑定: {address}")
 
     user = AdminUser(
         id=uuid4(),
         username=name,
+        email=address,
         password_hash=hash_password(password),
         role=AdminRole(role).value,
         status=AdminStatus.ACTIVE.value,
@@ -377,7 +396,10 @@ __all__ = [
     "AuthResult",
     "authenticate",
     "create_user",
+    "get_user_by_email",
+    "get_user_by_username",
     "hash_password",
+    "normalize_email",
     "normalize_username",
     "set_password",
     "validate_password",

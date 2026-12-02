@@ -68,7 +68,8 @@ def test_startproject_creates_apps_layout(tmp_path) -> None:
         "print(sorted(p for p in app.openapi()['paths']))",
     )
     assert probe.returncode == 0, probe.stderr
-    assert "/api/v1/admin/users" in probe.stdout
+    # 后台管理不进 /docs：只有 /version 这类内核路由
+    assert "/api/v1/admin" not in probe.stdout
     assert "/version" in probe.stdout
 
 
@@ -95,7 +96,7 @@ def test_openapi_export_uses_project_app(tmp_path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     paths = json.loads(out.read_text(encoding="utf-8"))["paths"]
     assert "/api/v1/orders/ping" in paths
-    assert "/api/v1/admin/users" in paths
+    assert not [path for path in paths if path.startswith("/api/v1/admin")]
     assert "/version" in paths
 
 

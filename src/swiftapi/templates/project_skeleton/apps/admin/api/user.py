@@ -19,12 +19,12 @@ Write = Annotated[Principal, Depends(require_permission("users:write"))]
 Read = Annotated[Principal, Depends(require_permission("users:read"))]
 
 
-@router.post("", summary="创建用户", status_code=201, response_model=UserOut)
+@router.post("", summary="创建用户", status_code=201, response_model=UserOut, include_in_schema=False)
 async def create_user(payload: UserCreate, uow: Uow, _: Write) -> UserOut:
     return UserOut.model_validate(await UserService(uow).create(payload))
 
 
-@router.get("", summary="用户列表", response_model=Page[UserOut])
+@router.get("", summary="用户列表", response_model=Page[UserOut], include_in_schema=False)
 async def list_users(
     uow: Uow,
     _: Read,
@@ -36,16 +36,16 @@ async def list_users(
     return to_page(rows, total, limit=limit, offset=offset, schema=UserOut)
 
 
-@router.get("/{user_id}", summary="用户详情", response_model=UserOut)
+@router.get("/{user_id}", summary="用户详情", response_model=UserOut, include_in_schema=False)
 async def get_user(user_id: UUID, uow: Uow, _: Read) -> UserOut:
     return UserOut.model_validate(await UserService(uow).get(user_id))
 
 
-@router.patch("/{user_id}", summary="更新用户", response_model=UserOut)
+@router.patch("/{user_id}", summary="更新用户", response_model=UserOut, include_in_schema=False)
 async def update_user(user_id: UUID, payload: UserUpdate, uow: Uow, _: Write) -> UserOut:
     return UserOut.model_validate(await UserService(uow).update(user_id, payload))
 
 
-@router.delete("/{user_id}", summary="删除用户", status_code=204)
+@router.delete("/{user_id}", summary="删除用户", status_code=204, include_in_schema=False)
 async def delete_user(user_id: UUID, uow: Uow, _: Write) -> None:
     await UserService(uow).delete(user_id)
