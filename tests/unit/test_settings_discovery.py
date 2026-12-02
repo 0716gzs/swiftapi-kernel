@@ -93,6 +93,26 @@ def test_cli_config_show_reports_source(tmp_path: Path) -> None:
     assert payload["settings"]["app"]["name"] == "discovered-app"
 
 
+def test_discovers_core_settings_layout(tmp_path: Path, monkeypatch) -> None:
+    """当前脚手架布局：<pkg>/core/settings.py + main.py。"""
+    project = tmp_path / "modern"
+    (project / "core").mkdir(parents=True)
+    (project / "__init__.py").write_text("", encoding="utf-8")
+    (project / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "main.py").write_text("", encoding="utf-8")
+    (project / "core" / "settings.py").write_text(
+        'settings = {"app": {"name": "core-app", "env": "test"}, "docs": {"enabled": False}}',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(project)
+
+    found = discover_settings_module()
+    assert found is not None
+    assert found[0] == "modern.core.settings"
+    settings = load_settings()
+    assert settings.app.name == "core-app"
+
+
 def test_discovers_flat_project_layout(tmp_path: Path, monkeypatch) -> None:
     """`new project` 布局：<pkg>/settings.py + app.py（没有 conf/）。"""
     project = tmp_path / "flat"

@@ -10,7 +10,7 @@
 
 不是又一个 Web 框架，而是**内核 + 强约定 + 生成器**：显式依赖注入、用例层事务边界、RFC 9457 错误契约、可插拔后端、多方言数据层、双基类模型层、SaaS 多租户、Outbox、管理后台。
 
-> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.3（Beta）**，Python ≥ 3.12。
+> 安装包名是 `swiftapi-kernel`，import 包名与 CLI 命令是 `swiftapi`。当前 **0.1.4（Beta）**，Python ≥ 3.12。
 
 ---
 
@@ -40,7 +40,7 @@
 
 ```bash
 uv tool install swiftapi-kernel    # 或：pipx install swiftapi-kernel
-swiftapi version                   # → swiftapi 0.1.3
+swiftapi version                   # → swiftapi 0.1.4
 ```
 
 习惯用 pip 也行 —— 装进已激活的虚拟环境即可：
@@ -80,12 +80,11 @@ make dev
 ## 快速上手（5 分钟）
 
 ```bash
-# 1) 创建项目：在项目根目录执行，生成 myservice/myservice/
-mkdir myservice && cd myservice
+# 1) 创建项目（在当前目录生成 myservice/）
 swiftapi new project myservice --path .
+cd myservice
 
 # 2) 生成迁移并建表（默认 SQLite，开箱即用）
-cd myservice
 swiftapi db revision --models myservice.models -m init --dir migrations
 swiftapi db upgrade --dir migrations
 
@@ -93,7 +92,23 @@ swiftapi db upgrade --dir migrations
 swiftapi check
 
 # 4) 启动（开发模式，自动重载）
-swiftapi run --reload --port 8000
+python main.py --reload          # 或：swiftapi run --reload --port 8001
+```
+
+生成的是「项目骨架 + 一个能跑的示例应用」：
+
+```
+myservice/
+├── main.py                # create_app() + 本地启动
+├── models.py              # 迁移入口（导入各 app 的模型）
+├── core/settings.py       # 唯一配置来源
+├── database/db.py         # 事务依赖 Uow
+├── common/  middleware/  utils/  log/  tests/
+└── apps/
+    ├── router.py          # /api/v1 + 按 app 名挂载（自动扫描）
+    └── admin/             # 示例应用：用户 / 登录 / 验证码
+        ├── router.py
+        ├── api/  schema/  service/  crud/  model/
 ```
 
 启动后：
@@ -107,7 +122,7 @@ swiftapi run --reload --port 8000
 | `http://127.0.0.1:8000/metrics` | Prometheus 指标 |
 | `http://127.0.0.1:8000/openapi.json` | OpenAPI 3.1 契约 |
 
-配置在 `myservice/settings.py`，换数据库只改 `database.url` 一行：
+配置在 `myservice/core/settings.py`，换数据库只改 `database.url` 一行：
 
 ```python
 settings = {
@@ -127,13 +142,18 @@ settings = {
 ### 加第一个业务能力
 
 ```bash
-cd ..        # 回到 myservice/（项目包的父目录）
-swiftapi new resource order --project myservice
-cd myservice
+# 在项目根目录（myservice/）执行：新增一个 app
+swiftapi startapp orders          # → apps/orders：五层 + 一条能跑的 CRUD（/api/v1/orders）
+
+# 往这个 app 里加一条 CRUD 竖切（--path 是项目包的父目录）
+swiftapi new resource order --project myservice --app orders --path ..
 swiftapi db revision --models myservice.models -m "add order" --dir migrations
 swiftapi db upgrade --dir migrations
-pytest resources/order/test_api.py -q    # 需先 pip install pytest
+pytest apps/orders/test_order.py -q      # 需先 pip install pytest
 ```
+
+不想建 app、只要一条自包含资源，也可以 `swiftapi new resource order --project myservice --path ..`，
+产物在 `resources/order/`。
 
 生成器产出 `model / schemas / service / router / test_api` 五件套（默认带分页、软删、乐观锁、
 `Idempotency-Key` 幂等和 2 个通过的测试）。只加一个接口用：
@@ -150,8 +170,8 @@ swiftapi new endpoint assign_ticket --project myservice --method POST
 | 生效配置 + 来源 | `swiftapi config show` |
 | 启动自检 | `swiftapi check` |
 | 启动 | `swiftapi run --port 8000`（带端口预检） |
-| 起项目（示例模板） | `swiftapi new project <name> --path <dir>` |
-| 起项目（Django 风格） | `swift-api startproject <name>` / `swift-api startapp <app>` |
+| 起项目 | `swiftapi new project <name> --path <dir>`（等价 `startproject`） |
+| 加应用 | `swiftapi startapp <app>`（建到 `apps/`，自动创建目录 + 初始 CRUD 模板） |
 | 加 CRUD | `swiftapi new resource <entity> --project <pkg>` |
 | 加单接口 | `swiftapi new endpoint <name> --project <pkg> --method POST` |
 | 生成迁移 | `swiftapi db revision --models <pkg>.models -m "msg" --dir migrations` |
@@ -163,14 +183,19 @@ swiftapi new endpoint assign_ticket --project myservice --method POST
 
 ```
 <project>/
-├── settings.py          # 唯一配置来源
-├── app.py               # 装配入口 create_app()
-├── models.py            # 领域模型入口
-├── schemas.py           # 跨资源共享的契约
-├── service.py           # 跨资源共享的用例
-├── api.py               # 模板自带示例域的路由
-├── endpoints/           # new endpoint 产物（单接口，自包含）
-└── resources/<entity>/  # new resource 产物（一条 CRUD 竖切）
+├── main.py                  # 装配入口 create_app() + 本地启动
+├── models.py                # 迁移入口（导入即注册）
+├── core/settings.py         # 唯一配置来源
+├── database/db.py           # 事务依赖 Uow
+├── common/                  # 跨 app 复用的契约/工具
+├── middleware/              # 项目级 ASGI 中间件
+├── utils/                   # 无状态工具（口令哈希等）
+├── log/  tests/
+├── apps/
+│   ├── router.py            # 项目级路由：/api/v1 + 按 app 名挂载
+│   └── <app>/               # 一个 app = api/schema/service/crud/model
+├── endpoints/               # new endpoint 产物（单接口，自包含）
+└── resources/<entity>/      # new resource 产物（一条 CRUD 竖切）
     ├── model.py  schemas.py  service.py  router.py  test_api.py
 ```
 

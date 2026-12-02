@@ -708,7 +708,12 @@ class ModuleSettingsSource(PydanticBaseSettingsSource):
 
 
 def discover_settings_module(start: Path | None = None) -> tuple[str, Path] | None:
-    """向上查找项目根（含 `conf/settings.py` 且自身是包），返回 (模块路径, 项目根)。
+    """向上查找项目根（含 settings 模块且自身是包），返回 (模块路径, 项目根)。
+
+    支持三种布局：
+    - `core/settings.py`（当前脚手架：new project / startproject）；
+    - `conf/settings.py`（0.1.x 的 Django 风格骨架）；
+    - `settings.py` + `app.py`（0.1.x 的平铺示例）。
 
     有了它，在项目根目录直接跑 `swiftapi db upgrade` 不用再写 `-s`。
     """
@@ -716,10 +721,13 @@ def discover_settings_module(start: Path | None = None) -> tuple[str, Path] | No
     for candidate in (current, *current.parents):
         if not (candidate / "__init__.py").is_file():
             continue
-        # Django 布局（startproject）：<pkg>/conf/settings.py
+        # 当前布局：<pkg>/core/settings.py
+        if (candidate / "core" / "settings.py").is_file():
+            return f"{candidate.name}.core.settings", candidate
+        # Django 布局（0.1.x startproject）：<pkg>/conf/settings.py
         if (candidate / "conf" / "settings.py").is_file():
             return f"{candidate.name}.conf.settings", candidate
-        # 平铺布局（new project）：<pkg>/settings.py + <pkg>/app.py
+        # 平铺布局（0.1.x new project）：<pkg>/settings.py + <pkg>/app.py
         if (candidate / "settings.py").is_file() and (candidate / "app.py").is_file():
             return f"{candidate.name}.settings", candidate
     return None

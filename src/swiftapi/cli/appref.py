@@ -30,9 +30,12 @@ def discover_app_reference(explicit: str | None = None) -> str:
         sys.path.insert(0, parent)
     # 只判断文件，不 import：发现阶段不产生副作用，也不会命中 sys.modules 里的
     # 同名旧包（测试里同一个 tmp 包名会缓存）。真正的导入交给调用方。
-    if not (root / "app.py").is_file():
-        return KERNEL_APP
-    return f"{root.name}.app:create_app"
+    # 新布局工厂在 main.py；0.1.x 布局在 app.py。
+    for entry in ("app.py", "main.py"):
+        if (root / entry).is_file():
+            module = entry[: -len(".py")]
+            return f"{root.name}.{module}:create_app"
+    return KERNEL_APP
 
 
 def call_factory(factory: Callable[..., Any], settings: Any) -> Any:

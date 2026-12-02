@@ -1,4 +1,4 @@
-"""`swiftapi new project`：生成物必须可导入、可装配。"""
+"""`swiftapi new project`：生成物必须可导入、可装配、可迁移。"""
 
 from __future__ import annotations
 
@@ -25,15 +25,17 @@ def test_new_project_is_importable(tmp_path) -> None:
     assert result.returncode == 0, result.stderr
 
     package = tmp_path / "demo"
-    assert (package / "app.py").exists()
+    assert (package / "main.py").exists()
     assert (package / "models.py").exists()
+    assert (package / "core" / "settings.py").exists()
+    assert (package / "apps" / "admin" / "api" / "user.py").exists()
     assert (package / "README.md").exists()
-    assert "__PROJECT__" not in (package / "app.py").read_text()
+    assert "__PROJECT__" not in (package / "main.py").read_text()
     assert not list(package.rglob("__pycache__")), "生成物不应带 __pycache__"
 
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     check = subprocess.run(
-        [sys.executable, "-c", "import demo.app; demo.app.create_app()"],
+        [sys.executable, "-c", "import demo.main; demo.main.create_app()"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -71,4 +73,4 @@ def test_new_project_cli_works_in_project_root(tmp_path) -> None:
     exported = _run(["openapi", "spec", "--out", str(spec_path)], cwd=str(project))
     assert exported.returncode == 0, exported.stdout + exported.stderr
     paths = json.loads(spec_path.read_text(encoding="utf-8"))["paths"]
-    assert "/api/v1/tickets" in paths
+    assert "/api/v1/admin/users" in paths

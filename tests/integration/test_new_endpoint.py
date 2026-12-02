@@ -50,7 +50,7 @@ def test_endpoint_is_auto_registered(tmp_path) -> None:
         [
             sys.executable,
             "-c",
-            "import demo.app as m;"
+            "import demo.main as m;"
             "app = m.create_app();"
             "print(sorted(app.openapi()['paths']))",
         ],
@@ -115,7 +115,7 @@ def test_endpoint_into_django_app(tmp_path) -> None:
         [
             sys.executable,
             "-c",
-            "import demo.app as m; app=m.create_app();"
+            "import demo.main as m; app=m.create_app();"
             "print(sorted(p for p in app.openapi()['paths'] if 'api/v1' in p))",
         ],
         cwd=tmp_path,

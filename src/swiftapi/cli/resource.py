@@ -331,7 +331,7 @@ from swiftapi.config.settings import Settings  # noqa: E402
 from swiftapi.core.db.engine import create_database  # noqa: E402
 from swiftapi.core.security.principal import register_role  # noqa: E402
 from swiftapi.db import BaseModel  # noqa: E402
-from $project.app import create_app  # noqa: E402
+from $project.$factory_module import create_app  # noqa: E402
 
 SECRET = "$project-dev-secret-please-rotate-32"
 BASE = "$base_path"
@@ -473,13 +473,19 @@ FILES = {
 }
 
 
-def _base_context(project: str, name: str, url_prefix: str) -> dict[str, str]:
+def _factory_module(project_dir: Path) -> str:
+    """应用工厂所在模块：新布局是 main.py，0.1.x 布局是 app.py。"""
+    return "main" if (project_dir / "main.py").is_file() else "app"
+
+
+def _base_context(project: str, name: str, url_prefix: str, factory_module: str) -> dict[str, str]:
     return {
         "title": name.replace("_", " "),
         "model": _camel(name),
         "name": name,
         "project": project,
         "prefix": url_prefix,
+        "factory_module": factory_module,
     }
 
 
@@ -503,7 +509,7 @@ def _app_layout(
         "test_api.py": app_root / f"test_{name}.py",
     }
     context = {
-        **_base_context(project, name, url_prefix),
+        **_base_context(project, name, url_prefix, _factory_module(project_dir)),
         "table": f"{app}_{name}",
         "schema": app,
         "model_module": f"{import_path}.model.{name}",
@@ -527,7 +533,7 @@ def _flat_layout(
     import_path = f"{project}.resources.{name}"
     targets = {filename: package_dir / filename for filename in FILES}
     context = {
-        **_base_context(project, name, url_prefix),
+        **_base_context(project, name, url_prefix, _factory_module(project_dir)),
         "table": name,
         "schema": project,
         "model_module": f"{import_path}.model",

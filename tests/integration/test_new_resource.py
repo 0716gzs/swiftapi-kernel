@@ -127,7 +127,7 @@ def test_generated_resource_into_django_app(tmp_path) -> None:
         [
             sys.executable,
             "-c",
-            "import demo.app as m; app=m.create_app();"
+            "import demo.main as m; app=m.create_app();"
             "print([p for p in app.openapi()['paths'] if 'shipments' in p])",
         ],
         cwd=tmp_path,

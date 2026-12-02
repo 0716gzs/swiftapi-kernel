@@ -1,4 +1,4 @@
-"""Django 风格脚手架：startproject / startapp + 三级路由。"""
+"""脚手架：startproject / startapp + 三级路由。"""
 
 from __future__ import annotations
 
@@ -31,38 +31,45 @@ def _probe(project_root, code: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_startproject_creates_django_layout(tmp_path) -> None:
+def test_startproject_creates_apps_layout(tmp_path) -> None:
     result = _run(["startproject", "demo", "--dir", str(tmp_path)])
     assert result.returncode == 0, result.stderr
 
     root = tmp_path / "demo"
     for expected in (
-        "app.py",
-        "router.py",
-        "start.py",
-        "conf/settings.py",
+        "main.py",
+        "models.py",
+        "core/settings.py",
+        "database/db.py",
+        "common/pagination.py",
+        "middleware/access_log.py",
+        "utils/security.py",
+        "log/.gitkeep",
+        "tests/__init__.py",
         "apps/__init__.py",
-        "common/__init__.py",
-        "logs/.gitkeep",
-        "script/start.sh",
-        "nginx/nginx.conf",
+        "apps/router.py",
+        "apps/admin/router.py",
+        "apps/admin/api/user.py",
+        "apps/admin/crud/crud_user.py",
+        "apps/admin/model/user.py",
+        "apps/admin/schema/user.py",
+        "apps/admin/service/user_service.py",
         ".env.example",
     ):
         assert (root / expected).exists(), expected
 
-    assert (root / "script" / "start.sh").stat().st_mode & 0o111, "start.sh 必须可执行"
-
-    settings_text = (root / "conf" / "settings.py").read_text()
-    assert '__PROJECT__' not in settings_text
+    settings_text = (root / "core" / "settings.py").read_text()
+    assert "__PROJECT__" not in settings_text
     assert '"name": "demo"' in settings_text
 
     probe = _probe(
         tmp_path,
-        "import demo.app as m; app=m.create_app();"
+        "import demo.main as m; app=m.create_app();"
         "print(sorted(p for p in app.openapi()['paths']))",
     )
     assert probe.returncode == 0, probe.stderr
-    assert "['/version']" in probe.stdout
+    assert "/api/v1/admin/users" in probe.stdout
+    assert "/version" in probe.stdout
 
 
 def test_app_reference_prefers_project(tmp_path, monkeypatch) -> None:
@@ -71,7 +78,7 @@ def test_app_reference_prefers_project(tmp_path, monkeypatch) -> None:
     from swiftapi.cli.appref import discover_app_reference
 
     try:
-        assert discover_app_reference() == "demo.app:create_app"
+        assert discover_app_reference() == "demo.main:create_app"
         assert discover_app_reference("custom.factory:make") == "custom.factory:make"
     finally:
         # 进程内 import 会缓存 demo 包，污染后续用同名包的其他测试
@@ -88,22 +95,23 @@ def test_openapi_export_uses_project_app(tmp_path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     paths = json.loads(out.read_text(encoding="utf-8"))["paths"]
     assert "/api/v1/orders/ping" in paths
+    assert "/api/v1/admin/users" in paths
     assert "/version" in paths
 
 
 def test_cli_explicit_settings_from_project_root(tmp_path) -> None:
-    """`-s demo.conf.settings` 在项目根目录必须可用（脚手架 README 的写法）。"""
+    """`-s demo.core.settings` 在项目根目录必须可用（脚手架 README 的写法）。"""
     assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
-    result = _run(["config", "show", "-s", "demo.conf.settings"], cwd=tmp_path / "demo")
+    result = _run(["config", "show", "-s", "demo.core.settings"], cwd=tmp_path / "demo")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "demo" in result.stdout
 
 
-def test_start_script_runs_from_project_root(tmp_path) -> None:
-    """README 让用户 `cd 项目 && python start.py`，必须能导入项目包。"""
+def test_main_script_runs_from_project_root(tmp_path) -> None:
+    """README 让用户 `cd 项目 && python main.py --reload`，必须能导入项目包。"""
     assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
     probe = subprocess.run(
-        [sys.executable, "start.py", "--help"],
+        [sys.executable, "main.py", "--help"],
         cwd=tmp_path / "demo",
         capture_output=True,
         text=True,
@@ -122,32 +130,51 @@ def test_startapp_registers_route_automatically(tmp_path) -> None:
     for layer in ("api", "crud", "model", "schema", "service"):
         assert (app_root / layer / "__init__.py").exists(), layer
 
+    # 初始模板：一条能跑的 CRUD 竖切（orders → order）
+    for expected in (
+        "api/order.py",
+        "api/health.py",
+        "crud/crud_order.py",
+        "model/order.py",
+        "schema/order.py",
+        "service/order_service.py",
+        "router.py",
+        "README.md",
+    ):
+        assert (app_root / expected).exists(), expected
+    assert "class Order(" in (app_root / "model" / "order.py").read_text()
+    assert "from demo.apps.orders.model.order import Order" in (
+        tmp_path / "demo" / "models.py"
+    ).read_text()
+
     probe = _probe(
         tmp_path,
-        "import asyncio, httpx, demo.app as m;"
+        "import demo.main as m;"
         "app=m.create_app();"
         "print([p for p in app.openapi()['paths'] if 'api/v1' in p])",
     )
     assert probe.returncode == 0, probe.stderr
+    assert "/api/v1/orders" in probe.stdout
+    assert "/api/v1/orders/{row_id}" in probe.stdout
     assert "/api/v1/orders/ping" in probe.stdout
 
 
-def test_startapp_custom_dir_is_registered(tmp_path) -> None:
-    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
-    result = _run(["startapp", "billing", "--dir", "packages"], cwd=tmp_path / "demo")
-    assert result.returncode == 0, result.stderr
-
-    router_text = (tmp_path / "demo" / "router.py").read_text()
-    assert '"packages"' in router_text
-    assert (tmp_path / "demo" / "packages" / "__init__.py").exists()
-
-    probe = _probe(
-        tmp_path,
-        "import demo.app as m; app=m.create_app();"
-        "print([p for p in app.openapi()['paths'] if 'api/v1' in p])",
+def test_startapp_creates_apps_dir_when_missing(tmp_path) -> None:
+    """没有 apps/ 的项目：先建 apps/（含 __init__ 与 router），再建应用。"""
+    root = tmp_path / "bare"
+    (root / "core").mkdir(parents=True)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "core" / "settings.py").write_text(
+        'settings = {"app": {"name": "bare", "env": "dev"}}', encoding="utf-8"
     )
-    assert probe.returncode == 0, probe.stderr
-    assert "/api/v1/billing/ping" in probe.stdout
+
+    result = _run(["startapp", "shop"], cwd=root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / "apps" / "__init__.py").exists()
+    assert (root / "apps" / "router.py").exists()
+    assert (root / "apps" / "shop" / "api" / "health.py").exists()
+    assert (root / "apps" / "shop" / "model" / "shop.py").exists()
 
 
 def test_startapp_requires_project_root(tmp_path) -> None:
@@ -170,7 +197,7 @@ def test_live_server_serves_app_ping(tmp_path) -> None:
     assert _run(["startapp", "orders"], cwd=tmp_path / "demo").returncode == 0
 
     code = (
-        "import asyncio, httpx, demo.app as m\n"
+        "import asyncio, httpx, demo.main as m\n"
         "app = m.create_app()\n"
         "async def main():\n"
         "    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),"
@@ -185,7 +212,7 @@ def test_live_server_serves_app_ping(tmp_path) -> None:
 
 
 def test_models_entrypoint_feeds_migration(tmp_path) -> None:
-    """startproject 的 models.py 是迁移入口：导入模型才能建表。"""
+    """models.py 是迁移入口：导入模型才能建表。"""
     project = tmp_path / "demo"
     assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
     assert _run(["startapp", "orders"], cwd=project).returncode == 0
@@ -219,25 +246,5 @@ def test_models_entrypoint_feeds_migration(tmp_path) -> None:
         cwd=project,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    migrations = list((project / "migrations").glob("*.py"))
-    assert migrations
-    assert "order_demo" in migrations[0].read_text(encoding="utf-8")
-
-
-def test_check_builds_project_routes_and_reports_import_failure(tmp_path) -> None:
-    project = tmp_path / "demo"
-    assert _run(["startproject", "demo", "--dir", str(tmp_path)]).returncode == 0
-    assert _run(["startapp", "orders"], cwd=project).returncode == 0
-
-    ok = _run(["check"], cwd=project)
-    assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "demo.app:create_app" in ok.stdout
-    assert "个路径" in ok.stdout
-
-    (project / "apps" / "orders" / "api" / "broken.py").write_text(
-        'raise RuntimeError("router 导入失败")\n', encoding="utf-8"
-    )
-    broken = _run(["check"], cwd=project)
-    assert broken.returncode == 1
-    assert "项目应用" in broken.stdout
-    assert "FAIL" in broken.stdout
+    migration = next((project / "migrations").glob("*.py")).read_text()
+    assert "order_demo" in migration

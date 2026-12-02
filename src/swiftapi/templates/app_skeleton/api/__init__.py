@@ -1,4 +1,8 @@
-"""接口层：一个文件一个资源，模块级 `router` 会被自动装配。"""
+"""接口层：一个文件一个资源，模块级 `router` 会被自动装配。
+
+`swiftapi new endpoint --app __APP__` / `new resource --app __APP__` 生成的
+文件落在这里即可，不需要改任何注册代码。
+"""
 
 from __future__ import annotations
 
